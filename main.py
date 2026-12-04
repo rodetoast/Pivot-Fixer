@@ -2,9 +2,6 @@ import os
 import sys
 import glob
 import shutil
-import subprocess
-import tempfile
-import json
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk, simpledialog
 
@@ -13,12 +10,18 @@ if getattr(sys, 'frozen', False):
     os.environ['TKDND_LIBRARY'] = os.path.join(sys._MEIPASS, 'tkinterdnd2')
 
 from tkinterdnd2 import TkinterDnD, DND_FILES
-from PIL import Image, ImageTk, ImageChops
+from PIL import Image, ImageTk
+
+from pivot_aseprite import AsepriteEngine
+from pivot_diagnostics import VERSION, configure_logging, event, read_recent_events, user_data_dir
+from pivot_png import process_image, save_png, undo_created_file
+from pivot_settings import default_store
 
 class PivotFixerApp:
     def __init__(self, root):
         self.root = root
-        self.version = "v0.3.3"
+        self.version = VERSION
+        self.settings_store = default_store()
         self.root.title(f"PNG 피봇 보정 툴 (Pixel Art Optimizer) - {self.version}")
 
         self.root.geometry("1400x850")
@@ -224,6 +227,29 @@ class PivotFixerApp:
         help_menu = tk.Menu(menubar, tearoff=0)
         menubar.add_cascade(label="❓ 도움말", menu=help_menu)
         help_menu.add_command(label="사용 설명서 (매뉴얼)", command=self.show_manual)
+        help_menu.add_command(label="진단 / 작업 기록", command=self.show_diagnostics)
+
+    def show_diagnostics(self):
+        log_dir = user_data_dir() / "logs"
+        win = tk.Toplevel(self.root)
+        win.title("진단 / 작업 기록")
+        win.geometry("680x420")
+        win.transient(self.root)
+        details = tk.Text(win, wrap="word")
+        details.pack(fill="both", expand=True, padx=10, pady=10)
+        report = read_recent_events(log_dir) or "표시할 작업 기록이 없습니다."
+        details.insert("1.0", report)
+        details.config(state="disabled")
+        buttons = ttk.Frame(win)
+        buttons.pack(fill="x", padx=10, pady=(0, 10))
+
+        def copy_log():
+            win.clipboard_clear()
+            win.clipboard_append(report)
+
+        ttk.Button(buttons, text="복사", command=copy_log).pack(side="left")
+        ttk.Button(buttons, text="로그 폴더 열기", command=lambda: self.open_folder(log_dir),
+                   state="normal" if log_dir.is_dir() else "disabled").pack(side="left", padx=5)
         
     def toggle_always_on_top(self):
         """선택 시 창이 항상 최상단에 고정되도록 합니다."""
@@ -830,90 +856,7 @@ class PivotFixerApp:
             self.save_mode.set("single")
             self.toggle_save_mode()
 
-    def get_alpha_bbox(self, img):
-        if img.mode != "RGBA":
-            img = img.convert("RGBA")
-        return img.split()[-1].getbbox()
-
-    def apply_transformations(self, img, flip_h, flip_v, rot_val):
-        if flip_h:
-            img = img.transpose(Image.FLIP_LEFT_RIGHT)
-        if flip_v:
-            img = img.transpose(Image.FLIP_TOP_BOTTOM)
-            
-        if "90도" in rot_val:
-            img = img.transpose(Image.ROTATE_270)
-        elif "180도" in rot_val:
-            img = img.transpose(Image.ROTATE_180)
-        elif "270도" in rot_val:
-            img = img.transpose(Image.ROTATE_90)
-            
-        return img
-
-    def process_image(self, img, s):
-        if img.mode != "RGBA":
-            img = img.convert("RGBA")
-
-        if s["transform_order"] == "before":
-            img = self.apply_transformations(img, s["flip_h"], s["flip_v"], s["rotate_angle"])
-            
-        W, H = img.size
-        bbox = self.get_alpha_bbox(img)
-        
-        if bbox is None:
-            left, upper, right, lower = 0, 0, W, H
-            crop_img = img.copy()
-        else:
-            left, upper, right, lower = bbox
-            crop_img = img.crop(bbox)
-
-        cW, cH = crop_img.size
-
-        if s["h_align"]:
-            rel_x = -(cW // 2) + s["offset_x"]
-        else:
-            rel_x = left - (W // 2) + s["offset_x"]
-
-        rel_y = -cH - s["offset_y"]
-
-        need_left = max(0, -rel_x)
-        need_right = max(0, rel_x + cW)
-        need_top = max(0, -rel_y)
-        need_bottom = max(0, rel_y + cH)
-
-        if not s.get("trim_margin_x", False):
-            # 기본 모드: 정사각형 캔버스 강제
-            half_size = max(need_left, need_right, need_top, need_bottom)
-            nW = half_size * 2
-            nH = half_size * 2
-        else:
-            # 여백 최소화 모드: 세로는 안정 높이 유지, 가로는 필요한 만큼만 할당 (직사각형 가능)
-            half_h = max(need_left, need_right, need_top, need_bottom)
-            half_w = max(need_left, need_right)
-            nW = half_w * 2
-            nH = half_h * 2
-
-        nW = max(nW, 2)
-        nH = max(nH, 2)
-
-        if nW % 2 != 0:
-            nW += 1
-        if nH % 2 != 0:
-            nH += 1
-
-        pivot_x = nW // 2
-        pivot_y = nH // 2
-
-        paste_x = pivot_x + rel_x
-        paste_y = pivot_y + rel_y
-
-        new_img = Image.new("RGBA", (nW, nH), (0, 0, 0, 0))
-        new_img.paste(crop_img, (paste_x, paste_y))
-
-        if s["transform_order"] == "after":
-            new_img = self.apply_transformations(new_img, s["flip_h"], s["flip_v"], s["rotate_angle"])
-
-        return new_img
+    process_image = staticmethod(process_image)
 
     def resize_for_preview(self, img, max_w, max_h):
         w, h = img.size
@@ -984,38 +927,6 @@ class PivotFixerApp:
         except Exception as e:
             print(f"미리보기 업데이트 실패: {e}")
 
-    def images_are_identical(self, img_a, img_b):
-        if img_a.size != img_b.size:
-            return False
-        if img_a.mode != "RGBA":
-            img_a = img_a.convert("RGBA")
-        if img_b.mode != "RGBA":
-            img_b = img_b.convert("RGBA")
-            
-        diff = ImageChops.difference(img_a, img_b)
-        return diff.getbbox() is None
-
-    def get_unique_backup_path(self, backup_dir, filename):
-        name, ext = os.path.splitext(filename)
-        base_path = os.path.join(backup_dir, filename)
-        if not os.path.exists(base_path):
-            return base_path
-        
-        counter = 1
-        while True:
-            new_name = f"{name}_{counter:03d}{ext}"
-            new_path = os.path.join(backup_dir, new_name)
-            if not os.path.exists(new_path):
-                return new_path
-            counter += 1
-
-    def backup_original_file(self, orig_path):
-        backup_dir = os.path.join(os.path.dirname(orig_path), "_pivotfix_backup")
-        os.makedirs(backup_dir, exist_ok=True)
-        filename = os.path.basename(orig_path)
-        backup_path = self.get_unique_backup_path(backup_dir, filename)
-        shutil.copy2(orig_path, backup_path)
-        return backup_path
 
     def open_folder(self, path):
         try:
@@ -1114,7 +1025,9 @@ class PivotFixerApp:
         
         if is_overwrite:
             ans = messagebox.askyesno("경고", f"체크된 {len(target_files)}개 원본 파일 자체를 덮어씁니다.\n이 작업은 되돌리기로 복구할 수 없습니다.\n(진행 전 _pivotfix_backup 폴더에 자동 백업됩니다.)\n\n정말로 진행하시겠습니까?")
-            if not ans: return
+            if not ans:
+                event("png.batch", "cancelled", files=len(target_files))
+                return
         elif save_mode_val == "single" and not self.output_dir:
             messagebox.showwarning("안내", "단일 폴더 저장 모드가 선택되었지만, 저장할 폴더가 지정되지 않았습니다.\n폴더를 먼저 선택해주세요.")
             return
@@ -1134,129 +1047,74 @@ class PivotFixerApp:
 
         self.last_generated_files.clear()
 
-        for idx, file_info in enumerate(target_files):
-            orig_path = file_info["path"]
-            target_name = file_info["name"]
-            orig_name = os.path.basename(orig_path)
-            
-            s = file_info["settings"]
-
-            try:
-                img = Image.open(orig_path)
-                res_img = self.process_image(img, s)
-                
-                if self.images_are_identical(img, res_img) and target_name == orig_name:
-                    skipped_count += 1
-                    skipped_logs.append(orig_path)
-                    img.close()
-                    continue
-
+        for file_info in target_files:
+            original = file_info["path"]
+            result = save_png(original, file_info["name"], file_info["settings"],
+                              output_dir=self.output_dir if save_mode_val == "single" else None,
+                              overwrite=is_overwrite)
+            if result.status == "unchanged":
+                skipped_count += 1
+                skipped_logs.append(original)
+            elif result.status in {"saved", "partial"}:
+                output = str(result.output_path)
                 if is_overwrite:
-                    try:
-                        self.backup_original_file(orig_path)
-                    except Exception as e:
-                        img.close()
-                        raise Exception(f"백업 실패: {e}")
-
-                img.close() 
-                
-                if is_overwrite:
-                    save_dir = os.path.dirname(orig_path)
-                    save_path = os.path.join(save_dir, target_name)
-                    res_img.save(save_path, "PNG")
-                    
-                    if target_name != orig_name and orig_path != save_path:
-                        if os.path.exists(orig_path):
-                            try:
-                                os.remove(orig_path)
-                            except Exception as e:
-                                print(f"이전 원본 파일 삭제 실패: {e}")
-                    
-                    file_info["path"] = save_path
-                    if self.preview_path == orig_path:
-                        self.preview_path = save_path
-                    output_dirs.add(save_dir)
+                    file_info["path"] = output
+                    if self.preview_path == original:
+                        self.preview_path = output
+                if result.created is not None:
+                    self.last_generated_files.append(result.created)
+                output_dirs.add(str(result.output_path.parent))
+                if result.status == "partial":
+                    failure_logs.append({"file": original, "reason": result.error})
                 else:
-                    if save_mode_val == "single":
-                        save_dir = self.output_dir
-                    else: 
-                        save_dir = os.path.dirname(orig_path)
-                    
-                    if target_name == orig_name:
-                        name, ext = os.path.splitext(target_name)
-                        final_filename = f"{name}_pivotfix.png"
-                    else:
-                        final_filename = target_name
-                        
-                    save_path = os.path.join(save_dir, final_filename)
-                    self.last_generated_files.append(save_path) 
-                    res_img.save(save_path, "PNG")
-                    output_dirs.add(save_dir)
-                
-                success_count += 1
-            except Exception as e:
-                failure_logs.append({"file": orig_path, "reason": str(e)})
-                print(f"파일 처리 실패 ({orig_path}): {e}")
-                
-            if idx % 10 == 0:
-                self.root.update()
+                    success_count += 1
+            else:
+                failure_logs.append({"file": original, "reason": result.error})
 
         self.show_batch_result_log(len(target_files), success_count, skipped_count, failure_logs, skipped_logs, output_dirs, mode_text)
 
     def undo_batch(self):
         if self.overwrite.get():
-            messagebox.showwarning("경고", "덮어쓰기 모드에서는 파일 삭제(되돌리기) 기능을 사용할 수 없습니다.")
+            messagebox.showwarning("경고", "덮어쓰기 모드에서는 되돌리기를 사용할 수 없습니다.")
             return
-            
         if not self.last_generated_files:
             messagebox.showinfo("안내", "되돌릴 작업 내역이 없습니다.")
             return
-            
-        confirm = messagebox.askyesno("되돌리기 확인", f"방금 생성된 {len(self.last_generated_files)}개의 _pivotfix.png 파일을 삭제하시겠습니까?")
-        if not confirm: return
-        
-        count = 0
-        for path in self.last_generated_files:
-            if os.path.exists(path):
-                try:
-                    os.remove(path)
-                    count += 1
-                except Exception as e:
-                    print(f"삭제 실패 ({path}): {e}")
-                    
-        self.last_generated_files.clear()
-        messagebox.showinfo("되돌리기 완료", f"{count}개의 파일이 안전하게 삭제되었습니다. 🗑️")
-
-    # ------------------ Aseprite 연동 기능 ------------------
-
-    def get_settings_path(self):
-        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "pivot_fixer_settings.json")
+        if not messagebox.askyesno("되돌리기 확인",
+                                  f"방금 생성된 {len(self.last_generated_files)}개의 파일을 삭제하시겠습니까?"):
+            event("png.undo", "cancelled")
+            return
+        counts = {"removed": 0, "changed": 0, "missing": 0, "failed": 0}
+        retry = []
+        for item in self.last_generated_files:
+            outcome = undo_created_file(item)
+            counts[outcome] += 1
+            if outcome == "failed":
+                retry.append(item)
+        self.last_generated_files = retry
+        event("png.undo", "partial" if counts["changed"] or counts["failed"] else "ok", **counts)
+        messagebox.showinfo("되돌리기 결과",
+                            f'삭제 {counts["removed"]}개 / 변경되어 보존 {counts["changed"]}개 / '
+                            f'이미 없음 {counts["missing"]}개 / 실패 {counts["failed"]}개')
 
     def load_app_settings(self):
-        path = self.get_settings_path()
-        if os.path.exists(path):
-            try:
-                with open(path, 'r', encoding='utf-8') as f:
-                    return json.load(f)
-            except: pass
-        return {}
+        return self.settings_store.read()[0]
 
     def save_app_settings(self, settings):
-        path = self.get_settings_path()
         try:
-            with open(path, 'w', encoding='utf-8') as f:
-                json.dump(settings, f, indent=4)
-        except: pass
+            self.settings_store.save(settings)
+        except (OSError, ValueError) as exc:
+            event("settings.save", "failed", code=type(exc).__name__)
+            messagebox.showwarning("설정 저장 실패", f"기존 설정이 보존되었습니다.\n{exc}", parent=self.root)
 
-    def validate_aseprite_path(self, path):
-        if not path or not os.path.exists(path) or not path.lower().endswith('.exe'):
-            return False
-        return True
+    validate_aseprite_path = staticmethod(AsepriteEngine.validate_aseprite_path)
 
     def auto_detect_aseprite_path(self):
-        settings = self.load_app_settings()
+        settings, settings_status = self.settings_store.read()
         if "aseprite_path" in settings and self.validate_aseprite_path(settings["aseprite_path"]):
             self.aseprite_path.set(settings["aseprite_path"])
+            if settings_status == "legacy":
+                self.save_app_settings(settings)
             return
 
         candidates = [
@@ -1282,1089 +1140,9 @@ class PivotFixerApp:
             settings["aseprite_path"] = path
             self.save_app_settings(settings)
 
-    def run_aseprite_cli(self, args):
-        exe_path = self.aseprite_path.get()
-        if not self.validate_aseprite_path(exe_path):
-            messagebox.showerror("오류", "유효한 Aseprite.exe 경로가 설정되지 않았습니다.")
-            return False, "Invalid Aseprite path"
-        
-        cmd = [exe_path, "-b"] + args
-        try:
-            startupinfo = None
-            if os.name == 'nt':
-                startupinfo = subprocess.STARTUPINFO()
-                startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-                
-            result = subprocess.run(cmd, capture_output=True, text=True, startupinfo=startupinfo)
-            if result.returncode != 0:
-                print(f"Aseprite CLI Error: {result.stderr}")
-                return False, result.stderr
-            return True, result.stdout
-        except Exception as e:
-            print(f"Aseprite CLI Exception: {e}")
-            return False, str(e)
-
-    def create_temp_lua_script(self, content):
-        fd, path = tempfile.mkstemp(suffix=".lua", text=True)
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            f.write(content)
-        return path
-
-    def create_aseprite_inspect_lua(self):
-        content = """
-local app = app
-local sprite = app.activeSprite
-if not sprite then return end
-
-local function get_layers(layer, prefix, result)
-    for _, l in ipairs(layer.layers) do
-        local path = prefix .. l.name
-        table.insert(result, {name=l.name, path=path, isGroup=l.isGroup, isVisible=l.isVisible})
-        if l.isGroup then
-            get_layers(l, path .. "/", result)
-        end
-    end
-end
-
-local layers = {}
-for _, l in ipairs(sprite.layers) do
-    local path = l.name
-    table.insert(layers, {name=l.name, path=path, isGroup=l.isGroup, isVisible=l.isVisible})
-    if l.isGroup then
-        get_layers(l, path .. "/", layers)
-    end
-end
-
-local tags = {}
-for _, t in ipairs(sprite.tags) do
-    table.insert(tags, {name=t.name, fromFrame=t.fromFrame.frameNumber, toFrame=t.toFrame.frameNumber})
-end
-
-local data = {
-    width = sprite.width,
-    height = sprite.height,
-    frames = #sprite.frames,
-    layers = layers,
-    tags = tags
-}
-
-local function to_json(val)
-    local t = type(val)
-    if t == "number" or t == "boolean" then
-        return tostring(val)
-    elseif t == "string" then
-        return '"' .. val:gsub('"', '\\"') .. '"'
-    elseif t == "table" then
-        local is_dict = false
-        for k, v in pairs(val) do
-            if type(k) == "string" then is_dict = true break end
-        end
-        if is_dict then
-            local items = {}
-            for k, v in pairs(val) do
-                table.insert(items, '"' .. k .. '":' .. to_json(v))
-            end
-            return "{" .. table.concat(items, ",") .. "}"
-        else
-            local items = {}
-            for _, v in ipairs(val) do
-                table.insert(items, to_json(v))
-            end
-            return "[" .. table.concat(items, ",") .. "]"
-        end
-    else
-        return "null"
-    end
-end
-
-local out_path = app.params["output_path"]
-if out_path then
-    local f = io.open(out_path, "w")
-    f:write(to_json(data))
-    f:close()
-end
-"""
-        return self.create_temp_lua_script(content)
-
-    def inspect_aseprite_file(self, path):
-        if not self.validate_aseprite_path(self.aseprite_path.get()): return None
-        script = self.create_aseprite_inspect_lua()
-        fd, out_path = tempfile.mkstemp(suffix=".json")
-        os.close(fd)
-        try:
-            args = [path, "--script-param", f"output_path={out_path}", "--script", script]
-            ok, _ = self.run_aseprite_cli(args)
-            if ok and os.path.exists(out_path):
-                with open(out_path, 'r', encoding='utf-8') as f:
-                    return json.load(f)
-            return None
-        except:
-            return None
-        finally:
-            if os.path.exists(script): os.remove(script)
-            if os.path.exists(out_path): os.remove(out_path)
-
-    def export_aseprite_preview_png(self, path, frame=1):
-        if not self.validate_aseprite_path(self.aseprite_path.get()): return None
-        import tempfile, glob
-        from PIL import Image
-        
-        tmp_dir = tempfile.mkdtemp(prefix="pivot_ase_preview_")
-        out_path = os.path.join(tmp_dir, "preview.png")
-
-        candidates = []
-        candidates.append(max(0, int(frame) - 1))
-        candidates.append(max(0, int(frame)))
-
-        for idx in candidates:
-            # 이전 시도 파일 정리
-            for old in glob.glob(os.path.join(tmp_dir, "*.png")):
-                try:
-                    os.remove(old)
-                except:
-                    pass
-
-            args = [path, "--frame-range", f"{idx},{idx}", "--save-as", out_path]
-            ok, log = self.run_aseprite_cli(args)
-
-            pngs = glob.glob(os.path.join(tmp_dir, "*.png"))
-            valid_pngs = []
-            for p in pngs:
-                try:
-                    if os.path.exists(p) and os.path.getsize(p) > 0:
-                        with Image.open(p) as tmp_img:
-                            tmp_img.verify()
-                        valid_pngs.append(p)
-                except Exception as e:
-                    print(f"미리보기 PNG 검증 실패: {p} / {e}")
-
-            if valid_pngs:
-                return valid_pngs[0]
-
-            print("[Aseprite Preview Export Failed]")
-            print(f"source: {path}")
-            print(f"requested frame: {frame}")
-            print(f"tried cli frame index: {idx}")
-            print(f"args: {args}")
-            print(f"ok: {ok}")
-            print(f"log: {log}")
-            print(f"tmp_dir files: {[(p, os.path.getsize(p) if os.path.exists(p) else -1) for p in pngs]}")
-
-        return None
-
-    def export_aseprite_preview_png_with_visible_layers(self, path, frame=1, visible_layer_paths=None):
-        if visible_layer_paths is None:
-            return self.export_aseprite_preview_png(path, frame)
-        if not visible_layer_paths:
-            print("[Aseprite Layer Preview Export Skipped] visible layer list is empty")
-            return None
-        if not self.validate_aseprite_path(self.aseprite_path.get()): return None
-
-        import tempfile, glob
-        from PIL import Image
-
-        tmp_dir = tempfile.mkdtemp(prefix="pivot_ase_preview_layers_")
-        out_path = os.path.join(tmp_dir, "preview.png")
-
-        candidates = []
-        candidates.append(max(0, int(frame) - 1))
-        candidates.append(max(0, int(frame)))
-
-        for idx in candidates:
-            for old in glob.glob(os.path.join(tmp_dir, "*.png")):
-                try:
-                    os.remove(old)
-                except:
-                    pass
-
-            args = [path]
-            for layer_path in visible_layer_paths:
-                args += ["--layer", layer_path]
-            args += ["--frame-range", f"{idx},{idx}", "--save-as", out_path]
-            ok, log = self.run_aseprite_cli(args)
-
-            pngs = glob.glob(os.path.join(tmp_dir, "*.png"))
-            valid_pngs = []
-            for p in pngs:
-                try:
-                    if os.path.exists(p) and os.path.getsize(p) > 0:
-                        with Image.open(p) as tmp_img:
-                            tmp_img.verify()
-                        valid_pngs.append(p)
-                except Exception as e:
-                    print(f"레이어 미리보기 PNG 검증 실패: {p} / {e}")
-
-            if valid_pngs:
-                return valid_pngs[0]
-
-            print("[Aseprite Layer Preview Export Failed]")
-            print(f"source: {path}")
-            print(f"visible layers: {list(visible_layer_paths)}")
-            print(f"requested frame: {frame}")
-            print(f"tried cli frame index: {idx}")
-            print(f"args: {args}")
-            print(f"ok: {ok}")
-            print(f"log: {log}")
-            print(f"tmp_dir files: {[(p, os.path.getsize(p) if os.path.exists(p) else -1) for p in pngs]}")
-
-        return None
-
-    def create_aseprite_pivot_analyze_lua(self):
-        content = r'''
-local sprite = app.activeSprite
-if not sprite then return end
-
-local function read_lines(path)
-    local result = {}
-    if not path or path == "" then return result end
-    local file = io.open(path, "r")
-    if not file then return result end
-    for line in file:lines() do
-        if line ~= "" then
-            table.insert(result, line)
-        end
-    end
-    file:close()
-    return result
-end
-
-local function read_layer_set(path)
-    local result = {}
-    for _, line in ipairs(read_lines(path)) do
-        result[line] = true
-    end
-    return result
-end
-
-local function read_frame_ranges(path)
-    local result = {}
-    for _, line in ipairs(read_lines(path)) do
-        local start_text, finish_text = string.match(line, "^(-?%d+),(-?%d+)$")
-        if start_text and finish_text then
-            table.insert(result, {
-                start = tonumber(start_text),
-                finish = tonumber(finish_text)
-            })
-        end
-    end
-    return result
-end
-
-local function json_escape(value)
-    return value
-        :gsub("\\", "\\\\")
-        :gsub('"', '\\"')
-        :gsub("\b", "\\b")
-        :gsub("\f", "\\f")
-        :gsub("\n", "\\n")
-        :gsub("\r", "\\r")
-        :gsub("\t", "\\t")
-end
-
-local function to_json(value)
-    local value_type = type(value)
-    if value_type == "nil" then
-        return "null"
-    elseif value_type == "boolean" or value_type == "number" then
-        return tostring(value)
-    elseif value_type == "string" then
-        return '"' .. json_escape(value) .. '"'
-    elseif value_type == "table" then
-        local is_array = true
-        local max_index = 0
-        for key, _ in pairs(value) do
-            if type(key) ~= "number" or key < 1 or math.floor(key) ~= key then
-                is_array = false
-                break
-            end
-            if key > max_index then max_index = key end
-        end
-
-        local items = {}
-        if is_array then
-            for index = 1, max_index do
-                table.insert(items, to_json(value[index]))
-            end
-            return "[" .. table.concat(items, ",") .. "]"
-        end
-
-        for key, item in pairs(value) do
-            table.insert(items, to_json(tostring(key)) .. ":" .. to_json(item))
-        end
-        return "{" .. table.concat(items, ",") .. "}"
-    end
-    return "null"
-end
-
-local function get_layer_path(layer)
-    local path = layer.name
-    local parent = layer.parent
-    while parent and parent ~= sprite do
-        path = parent.name .. "/" .. path
-        parent = parent.parent
-    end
-    return path
-end
-
-local target_layers = read_layer_set(app.params["layers_path"])
-local frame_ranges = read_frame_ranges(app.params["ranges_path"])
-local target_frame_mode = app.params["target_frame_mode"] or "all"
-local offset_x = tonumber(app.params["offset_x"]) or 0
-local offset_y = tonumber(app.params["offset_y"]) or 0
-local fix_x = app.params["fix_x"] ~= "0"
-local fix_y = app.params["fix_y"] ~= "0"
-
-local function frame_is_target(frame_number)
-    if target_frame_mode == "all" then return true end
-    for _, range in ipairs(frame_ranges) do
-        if frame_number >= range.start and frame_number <= range.finish then
-            return true
-        end
-    end
-    return false
-end
-
-local target_leaf_layers = {}
-local function collect_target_layers(layer)
-    if layer.isGroup then
-        for _, child in ipairs(layer.layers) do
-            collect_target_layers(child)
-        end
-    else
-        local path = get_layer_path(layer)
-        if target_layers[path] then
-            table.insert(target_leaf_layers, layer)
-        end
-    end
-end
-
-for _, layer in ipairs(sprite.layers) do
-    collect_target_layers(layer)
-end
-
-local result = {
-    ok = true,
-    width = sprite.width,
-    height = sprite.height,
-    pivot_x = math.floor(sprite.width / 2) + offset_x,
-    pivot_y = math.floor(sprite.height / 2) - offset_y,
-    total_frames = #sprite.frames,
-    fix_x = fix_x,
-    fix_y = fix_y,
-    selected_frames = 0,
-    analyzed_frames = 0,
-    skipped_frames = {},
-    per_frame = {},
-    warnings = {}
-}
-
-if #target_leaf_layers == 0 then
-    result.ok = false
-    result.error = "대상 레이어 경로와 일치하는 drawable 레이어가 없습니다."
-end
-
-if result.ok then
-    for _, frame in ipairs(sprite.frames) do
-        local frame_number = frame.frameNumber
-        if frame_is_target(frame_number) then
-            result.selected_frames = result.selected_frames + 1
-            local left = nil
-            local top = nil
-            local right = nil
-            local bottom = nil
-
-            for _, layer in ipairs(target_leaf_layers) do
-                local cel = layer:cel(frame_number)
-                if cel and cel.image and not cel.image:isEmpty() then
-                    local local_bounds = cel.image:shrinkBounds()
-                    if local_bounds and local_bounds.width > 0 and local_bounds.height > 0 then
-                        local cel_left = cel.position.x + local_bounds.x
-                        local cel_top = cel.position.y + local_bounds.y
-                        local cel_right = cel_left + local_bounds.width
-                        local cel_bottom = cel_top + local_bounds.height
-
-                        left = left and math.min(left, cel_left) or cel_left
-                        top = top and math.min(top, cel_top) or cel_top
-                        right = right and math.max(right, cel_right) or cel_right
-                        bottom = bottom and math.max(bottom, cel_bottom) or cel_bottom
-                    end
-                end
-            end
-
-            if left == nil then
-                table.insert(result.skipped_frames, {
-                    frame = frame_number,
-                    reason = "대상 레이어에 표시 가능한 픽셀이 없습니다."
-                })
-            else
-                local bbox_width = right - left
-                local bbox_height = bottom - top
-                local bbox_center_x = left + math.floor(bbox_width / 2)
-                local bbox_bottom_y = bottom
-                local raw_dx = result.pivot_x - bbox_center_x
-                local raw_dy = result.pivot_y - bbox_bottom_y
-                local dx = fix_x and raw_dx or 0
-                local dy = fix_y and raw_dy or 0
-                local moved_left = left + dx
-                local moved_top = top + dy
-                local moved_right = right + dx
-                local moved_bottom = bottom + dy
-                local clipped = (
-                    moved_left < 0 or
-                    moved_top < 0 or
-                    moved_right > sprite.width or
-                    moved_bottom > sprite.height
-                )
-                local frame_warnings = {}
-                if clipped then
-                    table.insert(frame_warnings, "이동 후 bbox가 캔버스 밖으로 나갑니다.")
-                end
-
-                table.insert(result.per_frame, {
-                    frame = frame_number,
-                    bbox = {
-                        left = left,
-                        top = top,
-                        right = right,
-                        bottom = bottom,
-                        width = bbox_width,
-                        height = bbox_height
-                    },
-                    bbox_center_x = bbox_center_x,
-                    bbox_bottom_y = bbox_bottom_y,
-                    raw_dx = raw_dx,
-                    raw_dy = raw_dy,
-                    dx = dx,
-                    dy = dy,
-                    moved_bbox = {
-                        left = moved_left,
-                        top = moved_top,
-                        right = moved_right,
-                        bottom = moved_bottom,
-                        width = bbox_width,
-                        height = bbox_height
-                    },
-                    clipped = clipped,
-                    warnings = frame_warnings
-                })
-                result.analyzed_frames = result.analyzed_frames + 1
-            end
-        end
-    end
-end
-
-if result.ok and result.selected_frames == 0 then
-    result.ok = false
-    result.error = "분석 대상 프레임이 없습니다."
-elseif result.ok and result.analyzed_frames == 0 then
-    result.ok = false
-    result.error = "분석 가능한 bbox가 없습니다."
-end
-
-local output_path = app.params["output_path"]
-if output_path and output_path ~= "" then
-    local output = io.open(output_path, "w")
-    if output then
-        output:write(to_json(result))
-        output:close()
-    end
-end
-'''
-        return self.create_temp_lua_script(content)
-
-    def analyze_aseprite_pivot(self, path, target_layer_paths, target_frame_mode, checked_tags, offset_x=0, offset_y=0, fix_x=True, fix_y=True):
-        if not self.validate_aseprite_path(self.aseprite_path.get()):
-            return {"ok": False, "error": "유효한 Aseprite 실행 파일 경로가 아닙니다."}
-        if not path or not os.path.exists(path):
-            return {"ok": False, "error": "분석할 Aseprite 파일을 찾을 수 없습니다."}
-        if not target_layer_paths:
-            return {"ok": False, "error": "수정 대상으로 체크된 레이어가 없습니다."}
-        if target_frame_mode == "tags" and not checked_tags:
-            return {"ok": False, "error": "체크된 태그 프레임 범위가 없습니다."}
-
-        script_path = None
-        output_path = None
-        layers_path = None
-        ranges_path = None
-        try:
-            script_path = self.create_aseprite_pivot_analyze_lua()
-
-            fd, output_path = tempfile.mkstemp(suffix=".json")
-            os.close(fd)
-            fd, layers_path = tempfile.mkstemp(suffix=".txt", text=True)
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as file:
-                for layer_path in target_layer_paths:
-                    file.write(f"{layer_path}\n")
-            fd, ranges_path = tempfile.mkstemp(suffix=".txt", text=True)
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as file:
-                for start, finish in checked_tags:
-                    file.write(f"{int(start)},{int(finish)}\n")
-
-            args = [
-                path,
-                "--script-param", f"output_path={output_path}",
-                "--script-param", f"layers_path={layers_path}",
-                "--script-param", f"ranges_path={ranges_path}",
-                "--script-param", f"target_frame_mode={target_frame_mode}",
-                "--script-param", f"offset_x={int(offset_x)}",
-                "--script-param", f"offset_y={int(offset_y)}",
-                "--script-param", f"fix_x={1 if fix_x else 0}",
-                "--script-param", f"fix_y={1 if fix_y else 0}",
-                "--script", script_path
-            ]
-            ok, log = self.run_aseprite_cli(args)
-            if not ok:
-                return {"ok": False, "error": f"Aseprite 분석 Lua 실행 실패: {log}"}
-            if not os.path.exists(output_path) or os.path.getsize(output_path) == 0:
-                return {"ok": False, "error": "Aseprite 분석 결과 JSON이 생성되지 않았습니다."}
-
-            try:
-                with open(output_path, "r", encoding="utf-8") as file:
-                    return json.load(file)
-            except Exception as e:
-                return {"ok": False, "error": f"분석 결과 JSON 해석 실패: {e}"}
-        except Exception as e:
-            return {"ok": False, "error": f"피봇 분석 중 오류가 발생했습니다: {e}"}
-        finally:
-            for temp_path in (script_path, output_path, layers_path, ranges_path):
-                if temp_path and os.path.exists(temp_path):
-                    try:
-                        os.remove(temp_path)
-                    except:
-                        pass
-
-    def create_aseprite_pivot_apply_lua(self):
-        content = r'''
-local sprite = app.activeSprite
-if not sprite then return end
-
-local function read_lines(path)
-    local result = {}
-    if not path or path == "" then return result end
-    local file = io.open(path, "r")
-    if not file then return result end
-    for line in file:lines() do
-        if line ~= "" then
-            table.insert(result, line)
-        end
-    end
-    file:close()
-    return result
-end
-
-local function read_layer_set(path)
-    local result = {}
-    for _, line in ipairs(read_lines(path)) do
-        result[line] = true
-    end
-    return result
-end
-
-local function read_frame_ranges(path)
-    local result = {}
-    for _, line in ipairs(read_lines(path)) do
-        local start_text, finish_text = string.match(line, "^(-?%d+),(-?%d+)$")
-        if start_text and finish_text then
-            table.insert(result, {
-                start = tonumber(start_text),
-                finish = tonumber(finish_text)
-            })
-        end
-    end
-    return result
-end
-
-local function json_escape(value)
-    return value
-        :gsub("\\", "\\\\")
-        :gsub('"', '\\"')
-        :gsub("\b", "\\b")
-        :gsub("\f", "\\f")
-        :gsub("\n", "\\n")
-        :gsub("\r", "\\r")
-        :gsub("\t", "\\t")
-end
-
-local function to_json(value)
-    local value_type = type(value)
-    if value_type == "nil" then
-        return "null"
-    elseif value_type == "boolean" or value_type == "number" then
-        return tostring(value)
-    elseif value_type == "string" then
-        return '"' .. json_escape(value) .. '"'
-    elseif value_type == "table" then
-        local is_array = true
-        local max_index = 0
-        for key, _ in pairs(value) do
-            if type(key) ~= "number" or key < 1 or math.floor(key) ~= key then
-                is_array = false
-                break
-            end
-            if key > max_index then max_index = key end
-        end
-
-        local items = {}
-        if is_array then
-            for index = 1, max_index do
-                table.insert(items, to_json(value[index]))
-            end
-            return "[" .. table.concat(items, ",") .. "]"
-        end
-
-        for key, item in pairs(value) do
-            table.insert(items, to_json(tostring(key)) .. ":" .. to_json(item))
-        end
-        return "{" .. table.concat(items, ",") .. "}"
-    end
-    return "null"
-end
-
-local function get_layer_path(layer)
-    local path = layer.name
-    local parent = layer.parent
-    while parent and parent ~= sprite do
-        path = parent.name .. "/" .. path
-        parent = parent.parent
-    end
-    return path
-end
-
-local target_layers = read_layer_set(app.params["layers_path"])
-local frame_ranges = read_frame_ranges(app.params["ranges_path"])
-local target_frame_mode = app.params["target_frame_mode"] or "all"
-local offset_x = tonumber(app.params["offset_x"]) or 0
-local offset_y = tonumber(app.params["offset_y"]) or 0
-local fix_x = app.params["fix_x"] ~= "0"
-local fix_y = app.params["fix_y"] ~= "0"
-local output_path = app.params["output_path"]
-
-local function frame_is_target(frame_number)
-    if target_frame_mode == "all" then return true end
-    for _, range in ipairs(frame_ranges) do
-        if frame_number >= range.start and frame_number <= range.finish then
-            return true
-        end
-    end
-    return false
-end
-
-local target_leaf_layers = {}
-local function collect_target_layers(layer)
-    if layer.isGroup then
-        for _, child in ipairs(layer.layers) do
-            collect_target_layers(child)
-        end
-    else
-        local path = get_layer_path(layer)
-        if target_layers[path] then
-            table.insert(target_leaf_layers, layer)
-        end
-    end
-end
-
-local function write_result(result)
-    local out_json = app.params["result_path"]
-    if out_json and out_json ~= "" then
-        local output = io.open(out_json, "w")
-        if output then
-            output:write(to_json(result))
-            output:close()
-        end
-    end
-end
-
-for _, layer in ipairs(sprite.layers) do
-    collect_target_layers(layer)
-end
-
-local result = {
-    ok = true,
-    width = sprite.width,
-    height = sprite.height,
-    pivot_x = math.floor(sprite.width / 2) + offset_x,
-    pivot_y = math.floor(sprite.height / 2) - offset_y,
-    total_frames = #sprite.frames,
-    fix_x = fix_x,
-    fix_y = fix_y,
-    selected_frames = 0,
-    processed_frames = 0,
-    skipped_frames = {},
-    clipped_frames = {},
-    moved_cels = 0,
-    per_frame = {},
-    output_path = output_path
-}
-
-if not output_path or output_path == "" then
-    result.ok = false
-    result.error = "출력 파일 경로가 없습니다."
-elseif #target_leaf_layers == 0 then
-    result.ok = false
-    result.error = "대상 레이어 경로와 일치하는 drawable 레이어가 없습니다."
-end
-
-local frame_moves = {}
-if result.ok then
-    for _, frame in ipairs(sprite.frames) do
-        local frame_number = frame.frameNumber
-        if frame_is_target(frame_number) then
-            result.selected_frames = result.selected_frames + 1
-            local left = nil
-            local top = nil
-            local right = nil
-            local bottom = nil
-
-            for _, layer in ipairs(target_leaf_layers) do
-                local cel = layer:cel(frame_number)
-                if cel and cel.image and not cel.image:isEmpty() then
-                    local local_bounds = cel.image:shrinkBounds()
-                    if local_bounds and local_bounds.width > 0 and local_bounds.height > 0 then
-                        local cel_left = cel.position.x + local_bounds.x
-                        local cel_top = cel.position.y + local_bounds.y
-                        local cel_right = cel_left + local_bounds.width
-                        local cel_bottom = cel_top + local_bounds.height
-
-                        left = left and math.min(left, cel_left) or cel_left
-                        top = top and math.min(top, cel_top) or cel_top
-                        right = right and math.max(right, cel_right) or cel_right
-                        bottom = bottom and math.max(bottom, cel_bottom) or cel_bottom
-                    end
-                end
-            end
-
-            if left == nil then
-                table.insert(result.skipped_frames, {
-                    frame = frame_number,
-                    reason = "대상 레이어에 표시 가능한 픽셀이 없습니다."
-                })
-            else
-                local bbox_width = right - left
-                local bbox_height = bottom - top
-                local bbox_center_x = left + math.floor(bbox_width / 2)
-                local bbox_bottom_y = bottom
-                local raw_dx = result.pivot_x - bbox_center_x
-                local raw_dy = result.pivot_y - bbox_bottom_y
-                local dx = fix_x and raw_dx or 0
-                local dy = fix_y and raw_dy or 0
-                local moved_left = left + dx
-                local moved_top = top + dy
-                local moved_right = right + dx
-                local moved_bottom = bottom + dy
-                local clipped = (
-                    moved_left < 0 or
-                    moved_top < 0 or
-                    moved_right > sprite.width or
-                    moved_bottom > sprite.height
-                )
-                local frame_result = {
-                    frame = frame_number,
-                    bbox = {
-                        left = left,
-                        top = top,
-                        right = right,
-                        bottom = bottom,
-                        width = bbox_width,
-                        height = bbox_height
-                    },
-                    bbox_center_x = bbox_center_x,
-                    bbox_bottom_y = bbox_bottom_y,
-                    raw_dx = raw_dx,
-                    raw_dy = raw_dy,
-                    dx = dx,
-                    dy = dy,
-                    moved_bbox = {
-                        left = moved_left,
-                        top = moved_top,
-                        right = moved_right,
-                        bottom = moved_bottom,
-                        width = bbox_width,
-                        height = bbox_height
-                    },
-                    clipped = clipped,
-                    warnings = {}
-                }
-                if clipped then
-                    table.insert(frame_result.warnings, "이동 후 bbox가 캔버스 밖으로 나갑니다.")
-                    table.insert(result.clipped_frames, frame_number)
-                end
-                table.insert(result.per_frame, frame_result)
-                table.insert(frame_moves, {frame = frame_number, dx = dx, dy = dy})
-            end
-        end
-    end
-
-    if result.selected_frames == 0 then
-        result.ok = false
-        result.error = "적용 대상 프레임이 없습니다."
-    elseif #frame_moves == 0 then
-        result.ok = false
-        result.error = "적용 가능한 bbox가 없습니다."
-    elseif #result.clipped_frames > 0 then
-        result.ok = false
-        result.clipped_blocked = true
-        result.error = "클리핑이 예상되어 복사본 저장을 중단했습니다."
-    end
-end
-
-if result.ok then
-    local move_by_frame = {}
-    for _, item in ipairs(frame_moves) do
-        move_by_frame[item.frame] = item
-    end
-
-    app.transaction(function()
-        for _, layer in ipairs(target_leaf_layers) do
-            for _, frame in ipairs(sprite.frames) do
-                local frame_number = frame.frameNumber
-                local move = move_by_frame[frame_number]
-                if move then
-                    local cel = layer:cel(frame_number)
-                    if cel then
-                        cel.position = Point(cel.position.x + move.dx, cel.position.y + move.dy)
-                        result.moved_cels = result.moved_cels + 1
-                    end
-                end
-            end
-        end
-    end)
-
-    result.processed_frames = #frame_moves
-    sprite:saveCopyAs(output_path)
-end
-
-write_result(result)
-'''
-        return self.create_temp_lua_script(content)
-
-    def run_aseprite_pivot_apply_copy(self, path, target_layer_paths, target_frame_mode, checked_tags, offset_x=0, offset_y=0, suffix="_pivot", fix_x=True, fix_y=True):
-        if not self.validate_aseprite_path(self.aseprite_path.get()):
-            return {"ok": False, "error": "유효한 Aseprite 실행 파일 경로가 아닙니다."}
-        if not path or not os.path.exists(path):
-            return {"ok": False, "error": "처리할 Aseprite 파일을 찾을 수 없습니다."}
-        if not target_layer_paths:
-            return {"ok": False, "error": "수정 대상으로 체크된 레이어가 없습니다."}
-        if target_frame_mode == "tags" and not checked_tags:
-            return {"ok": False, "error": "체크된 태그 프레임 범위가 없습니다."}
-
-        directory = os.path.dirname(path)
-        base_name, ext = os.path.splitext(os.path.basename(path))
-        suffix = suffix.strip() or "_pivot"
-        output_path = os.path.join(directory, f"{base_name}{suffix}{ext}")
-        counter = 1
-        while os.path.exists(output_path):
-            output_path = os.path.join(directory, f"{base_name}{suffix}_{counter:03d}{ext}")
-            counter += 1
-
-        if os.path.abspath(output_path) == os.path.abspath(path):
-            return {"ok": False, "error": "출력 경로가 원본과 같습니다. 작업을 중단합니다."}
-
-        script_path = None
-        result_path = None
-        layers_path = None
-        ranges_path = None
-        try:
-            script_path = self.create_aseprite_pivot_apply_lua()
-            fd, result_path = tempfile.mkstemp(suffix=".json")
-            os.close(fd)
-            fd, layers_path = tempfile.mkstemp(suffix=".txt", text=True)
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as file:
-                for layer_path in target_layer_paths:
-                    file.write(f"{layer_path}\n")
-            fd, ranges_path = tempfile.mkstemp(suffix=".txt", text=True)
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as file:
-                for start, finish in checked_tags:
-                    file.write(f"{int(start)},{int(finish)}\n")
-
-            args = [
-                path,
-                "--script-param", f"result_path={result_path}",
-                "--script-param", f"output_path={output_path}",
-                "--script-param", f"layers_path={layers_path}",
-                "--script-param", f"ranges_path={ranges_path}",
-                "--script-param", f"target_frame_mode={target_frame_mode}",
-                "--script-param", f"offset_x={int(offset_x)}",
-                "--script-param", f"offset_y={int(offset_y)}",
-                "--script-param", f"fix_x={1 if fix_x else 0}",
-                "--script-param", f"fix_y={1 if fix_y else 0}",
-                "--script", script_path
-            ]
-            ok, log = self.run_aseprite_cli(args)
-            if not ok:
-                return {"ok": False, "error": f"Aseprite 피봇 보정 Lua 실행 실패: {log}", "output_path": output_path}
-            if not os.path.exists(result_path) or os.path.getsize(result_path) == 0:
-                return {"ok": False, "error": "Aseprite 피봇 보정 결과 JSON이 생성되지 않았습니다.", "output_path": output_path}
-
-            try:
-                with open(result_path, "r", encoding="utf-8") as file:
-                    result = json.load(file)
-            except Exception as e:
-                return {"ok": False, "error": f"피봇 보정 결과 JSON 해석 실패: {e}", "output_path": output_path}
-
-            result["output_path"] = output_path
-            if result.get("ok"):
-                if not os.path.exists(output_path) or os.path.getsize(output_path) <= 0:
-                    result["ok"] = False
-                    result["error"] = "복사본 파일이 생성되지 않았거나 비어 있습니다."
-                elif self.inspect_aseprite_file(output_path) is None:
-                    result["ok"] = False
-                    result["error"] = "복사본 파일 검증에 실패했습니다."
-            return result
-        except Exception as e:
-            return {"ok": False, "error": f"피봇 보정 복사본 생성 중 오류가 발생했습니다: {e}", "output_path": output_path}
-        finally:
-            for temp_path in (script_path, result_path, layers_path, ranges_path):
-                if temp_path and os.path.exists(temp_path):
-                    try:
-                        os.remove(temp_path)
-                    except:
-                        pass
-
-    def run_aseprite_layer_move(self, files, dx, dy, target_layers_list, target_frames_mode, tag_ranges, save_mode, suffix):
-        if not self.validate_aseprite_path(self.aseprite_path.get()):
-            messagebox.showwarning("경고", "Aseprite 경로를 먼저 설정해주세요.")
-            return
-
-        if not files:
-            messagebox.showwarning("경고", "처리할 Aseprite 파일(.ase, .aseprite)을 추가해주세요.")
-            return
-
-        if not target_layers_list:
-            messagebox.showwarning("경고", "선택된 대상 레이어가 없습니다.")
-            return
-
-        success = 0
-        
-        # Serialize python lists to Lua code
-        layers_str = "{" + ",".join(f'["{l}"]=true' for l in target_layers_list) + "}"
-        frames_str = "{"
-        for f_start, f_end in tag_ranges:
-            frames_str += f"{{start={f_start}, finish={f_end}}},"
-        frames_str += "}"
-
-        lua_content = f"""
-local app = app
-local sprite = app.activeSprite
-if not sprite then return end
-
-local dx = {dx}
-local dy = {dy}
-local target_frames_mode = "{target_frames_mode}"
-
-local layer_names = {layers_str}
-local tag_ranges = {frames_str}
-
-local function is_frame_in_range(frame_num)
-    if #tag_ranges == 0 then return false end
-    for _, r in ipairs(tag_ranges) do
-        if frame_num >= r.start and frame_num <= r.finish then
-            return true
-        end
-    end
-    return false
-end
-
-local function get_layer_path(layer)
-    local path = layer.name
-    local p = layer.parent
-    while p and p ~= sprite do
-        path = p.name .. "/" .. path
-        p = p.parent
-    end
-    return path
-end
-
-local target_layers_mode = "selected"
-
-local function process_layer(layer)
-    if layer.isGroup then
-        for _, sublayer in ipairs(layer.layers) do
-            process_layer(sublayer)
-        end
-    else
-        local path = get_layer_path(layer)
-        if target_layers_mode == "all" or layer_names[path] then
-            if target_frames_mode == "all" then
-                for _, frame in ipairs(sprite.frames) do
-                    local cel = layer:cel(frame.frameNumber)
-                    if cel then
-                        cel.position = Point(cel.position.x + dx, cel.position.y + dy)
-                    end
-                end
-            elseif target_frames_mode == "tags" then
-                for _, frame in ipairs(sprite.frames) do
-                    if is_frame_in_range(frame.frameNumber) then
-                        local cel = layer:cel(frame.frameNumber)
-                        if cel then
-                            cel.position = Point(cel.position.x + dx, cel.position.y + dy)
-                        end
-                    end
-                end
-            end
-        end
-    end
-end
-
-for _, layer in ipairs(sprite.layers) do
-    process_layer(layer)
-end
-
-local out_path = app.params["output_path"]
-if out_path then
-    sprite:saveCopyAs(out_path)
-end
-"""
-        script_path = self.create_temp_lua_script(lua_content)
-
-        try:
-            for p in files:
-                name, ext = os.path.splitext(p)
-                
-                if save_mode == "copy":
-                    out_p = f"{name}{suffix}{ext}"
-                    counter = 1
-                    while os.path.exists(out_p) and out_p != p:
-                        out_p = f"{name}{suffix}_{counter:03d}{ext}"
-                        counter += 1
-                else: # overwrite
-                    try:
-                        backup_dir = os.path.join(os.path.dirname(p), "_aseprite_backup")
-                        os.makedirs(backup_dir, exist_ok=True)
-                        filename = os.path.basename(p)
-                        backup_path = self.get_unique_backup_path(backup_dir, filename)
-                        shutil.copy2(p, backup_path)
-                    except Exception as e:
-                        messagebox.showerror("백업 실패", f"파일: {os.path.basename(p)}\n백업 실패로 인해 덮어쓰기를 취소합니다.\n오류: {e}")
-                        continue
-                    
-                    # Aseprite CLI가 원본을 열고 바로 덮어쓰면 충돌이 날 수 있으므로 임시 파일에 저장 후 교체
-                    fd, temp_out = tempfile.mkstemp(suffix=ext)
-                    os.close(fd)
-                    out_p = temp_out
-
-                args = [p, "--script-param", f"output_path={out_p}", "--script", script_path]
-                ok, log = self.run_aseprite_cli(args)
-                
-                if ok:
-                    if save_mode == "overwrite":
-                        try:
-                            shutil.move(out_p, p)
-                            success += 1
-                        except Exception as e:
-                            messagebox.showerror("덮어쓰기 오류", f"원본 파일을 교체하는 중 오류가 발생했습니다.\n오류: {e}")
-                    else:
-                        success += 1
-                else:
-                    messagebox.showerror("Aseprite 실행 오류", f"파일: {os.path.basename(p)}\n오류: {log}")
-                    if save_mode == "overwrite" and os.path.exists(out_p):
-                        try: os.remove(out_p)
-                        except: pass
-                    
-        finally:
-            if os.path.exists(script_path):
-                os.remove(script_path)
-
-        messagebox.showinfo("처리 완료", f"총 {success}개의 Aseprite 레이어 이동 작업이 완료되었습니다.")
+    @property
+    def ase_engine(self):
+        return AsepriteEngine(self.aseprite_path.get())
 
     def run_aseprite_pivot_fix(self):
         if not self.validate_aseprite_path(self.aseprite_path.get()):
@@ -2862,7 +1640,7 @@ end
                 
             current_ase_path["path"] = path
             
-            meta = self.inspect_aseprite_file(path)
+            meta = self.ase_engine.inspect_aseprite_file(path)
             if meta:
                 self.ase_metadata[path] = meta
                 
@@ -3034,7 +1812,7 @@ end
                 zoom_lbl.config(text="배율: -")
                 return
 
-            tmp_png = self.export_aseprite_preview_png_with_visible_layers(
+            tmp_png = self.ase_engine.export_aseprite_preview_png_with_visible_layers(
                 path,
                 frame,
                 visible_layer_paths
@@ -3426,7 +2204,7 @@ end
             raw_suffix = suffix_var.get().strip() or "_move"
             suf = raw_suffix.replace("{dx}", str(dx)).replace("{dy}", str(dy))
             
-            self.run_aseprite_layer_move(
+            results = self.ase_engine.run_aseprite_layer_move(
                 files_to_process, 
                 dx, 
                 dy, 
@@ -3436,6 +2214,13 @@ end
                 save_mode_var.get(), 
                 suf
             )
+            successes = sum(item["ok"] for item in results)
+            errors = [item["error"] for item in results if not item["ok"]]
+            if errors:
+                messagebox.showwarning("레이어 이동 결과",
+                    f"완료 {successes}개 / 실패 {len(errors)}개\n" + "\n".join(errors[:10]), parent=ase_win)
+            else:
+                messagebox.showinfo("처리 완료", f"총 {successes}개의 레이어 이동 작업이 완료되었습니다.", parent=ase_win)
 
         def get_pivot_axis_label(fix_x, fix_y):
             if fix_x and fix_y:
@@ -3631,7 +2416,7 @@ end
 
                     image_row = ttk.Frame(row, style="Panel.TFrame")
                     image_row.pack(anchor="w", pady=(4, 0))
-                    tmp_png = self.export_aseprite_preview_png_with_visible_layers(
+                    tmp_png = self.ase_engine.export_aseprite_preview_png_with_visible_layers(
                         path,
                         frame_number,
                         visible_layer_paths=visible_layer_paths
@@ -3797,7 +2582,7 @@ end
                 messagebox.showwarning("피봇 분석", "보정할 축을 하나 이상 선택해주세요.", parent=ase_win)
                 return
 
-            result = self.analyze_aseprite_pivot(
+            result = self.ase_engine.analyze_aseprite_pivot(
                 path,
                 target_layers,
                 target_frame_mode.get(),
@@ -3903,7 +2688,7 @@ end
             if not answer:
                 return
 
-            result = self.run_aseprite_pivot_apply_copy(
+            result = self.ase_engine.run_aseprite_pivot_apply_copy(
                 inputs["path"],
                 inputs["target_layers"],
                 inputs["target_frame_mode"],
@@ -4119,7 +2904,7 @@ end
             notes = []
             meta = self.ase_metadata.get(path)
             if meta is None:
-                meta = self.inspect_aseprite_file(path)
+                meta = self.ase_engine.inspect_aseprite_file(path)
                 if meta is None:
                     return None, "Aseprite 파일 메타데이터를 읽을 수 없습니다.", ["metadata inspect 실패"]
                 self.ase_metadata[path] = meta
@@ -4373,7 +3158,7 @@ end
                 if notes:
                     fallback_logs.append({"path": path, "notes": notes})
 
-                result = self.run_aseprite_pivot_apply_copy(
+                result = self.ase_engine.run_aseprite_pivot_apply_copy(
                     inputs["path"],
                     inputs["target_layers"],
                     inputs["target_frame_mode"],
@@ -4720,6 +3505,8 @@ end
 
 
 if __name__ == "__main__":
+    configure_logging()
+    event("app.start", "ok")
     try:
         from tkinterdnd2 import TkinterDnD
         root = TkinterDnD.Tk()
@@ -4729,4 +3516,12 @@ if __name__ == "__main__":
         root = tk.Tk()
         
     app = PivotFixerApp(root)
-    root.mainloop()
+    def report_callback_exception(exc_type, exc, traceback):
+        event("app.callback", "failed", code=exc_type.__name__)
+        sys.excepthook(exc_type, exc, traceback)
+
+    root.report_callback_exception = report_callback_exception
+    try:
+        root.mainloop()
+    finally:
+        event("app.exit", "ok")
