@@ -113,7 +113,7 @@ class PngResult:
     error: str = ""
 
 
-def save_png(source, target_name, options, *, output_dir=None, overwrite=False):
+def save_png(source, target_name, options, *, output_dir=None, overwrite=False, history=None):
     source = Path(source).absolute()
     backup = None
     start = monotonic()
@@ -147,21 +147,28 @@ def save_png(source, target_name, options, *, output_dir=None, overwrite=False):
                         raise ValueError("PNG verification failed")
                 if fingerprint(source) != signature:
                     raise OSError("Source changed during processing")
+                snapshot = history.snapshot(staged) if history else None
                 if not overwrite:
                     created_signature = fingerprint(staged)
                     output = publish_copy(staged, target, forbidden=source)
+                    if history:
+                        history.record(output, snapshot)
                     return finish("saved", output, CreatedFile(output, created_signature))
                 backup = backup_source(source, "_pivotfix_backup")
                 if fingerprint(source) != signature:
                     raise OSError("Source changed before replacement")
                 if same_path(source, target):
                     os.replace(staged, target)
+                    if history:
+                        history.record(target, snapshot, backup, signature)
                 else:
                     publish_new(staged, target)
                     try:
                         source.unlink()
                     except OSError:
                         return finish("partial", target, error="Saved output; could not remove old original.")
+                    if history:
+                        history.redo.clear()
                 return finish("saved", target)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         return finish("failed", error=str(exc))

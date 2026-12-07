@@ -18,10 +18,11 @@ from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QMessageBox, QPlainTextEdit, QScrollArea,
-                               QPushButton, QStyle, QStyleOptionComboBox, QStyleOptionSpinBox)
+                               QLabel, QPushButton, QRadioButton, QStyle, QStyleOptionComboBox, QStyleOptionSpinBox)
 
 from pivot_aseprite import AsepriteEngine
 from pivot_qt import PivotWorkspace, apply_theme, process_image
+from pivot_settings import SettingsStore
 
 
 def make_sprite(path, variant=0):
@@ -49,6 +50,9 @@ class QtWorkflowTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="pivot-qt-test-")
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name)
+        store = patch("pivot_qt.default_store", return_value=SettingsStore(self.directory / "settings.json"))
+        store.start()
+        self.addCleanup(store.stop)
         self.window = PivotWorkspace(host=os.environ.get("PIVOT_TEST_ASEPRITE", ""))
         self.addCleanup(self.close_window)
         self.window.show()
@@ -205,13 +209,17 @@ class QtWorkflowTests(unittest.TestCase):
                     self.assertEqual(actual.tobytes(), expected.tobytes())
         kept = output / "first_pivotfix.png"
         kept.write_bytes(b"updated externally")
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
-            self.window.undo_png()
-        self.wait(lambda: "되돌리기 ·" in self.window.status.text())
+        with patch.object(self.window, "confirm", return_value=True):
+            self.window.change_saved_file()
+            self.wait(lambda: "실행 취소 완료" in self.window.status.text())
+            self.window.change_saved_file()
+            self.wait(lambda: "실행 취소 차단" in self.window.status.text())
         self.assertEqual(kept.read_bytes(), b"updated externally")
         self.assertFalse((output / "second_pivotfix.png").exists())
 
     def test_nested_inspector_filters_do_not_change_checks(self):
+        self.window.resize(1120, 730)
+        self.app.processEvents()
         path = self.directory / "layer-stack.aseprite"
         path.touch()
         self.drop([path])
@@ -236,15 +244,20 @@ class QtWorkflowTests(unittest.TestCase):
         self.window.tags.setCurrentItem(match)
         self.assertEqual(self.window.frame.value(), 23)
         self.assertEqual(match.checkState(0), Qt.CheckState.Unchecked)
+        self.window.frame_slider.setValue(30)
+        self.assertEqual(self.window.frame.value(), 30)
+        self.assertEqual(self.window.ranges.currentIndex(), 0)
+        self.assertEqual(match.checkState(0), Qt.CheckState.Unchecked)
+        self.window.frame.setValue(23)
         path_before = self.window.current_path()
-        self.window.center.setSizes([280, 280])
+        self.window.center.moveSplitter(320, 1)
         before = self.window.center.sizes()
         self.window.resize(760, 580)
         self.app.processEvents()
         self.window.compact_toggle.click()
         self.assertTrue(self.window.tags.isVisible())
-        self.window.resize(1120, 700)
-        self.app.processEvents()
+        self.window.resize(1120, 730)
+        QTest.qWait(80)
         self.assertEqual(self.window.current_path(), path_before)
         self.assertEqual(self.window.frame.value(), 23)
         self.assertEqual(target.checkState(1), Qt.CheckState.Unchecked)
@@ -319,6 +332,57 @@ class QtWorkflowTests(unittest.TestCase):
         self.assertEqual(self.window.png_directory, str(destination))
         self.assertEqual(self.window.output_path_label.toolTip(), str(destination))
         self.assertEqual(self.window.png_save.currentIndex(), 1)
+        with patch.object(QFileDialog, "getExistingDirectory", side_effect=[str(destination), ""]):
+            self.window.choose_ase_output_folder()
+            self.window.choose_ase_output_folder()
+        self.assertEqual(self.window.ase_directory, str(destination))
+        self.assertEqual(self.window.ase_path_label.toolTip(), str(destination))
+
+    def test_large_preview_and_edit_history(self):
+        w = self.window
+        w.resize(1360, 860)
+        source = self.directory / "Scout 320.png"
+        art = self.directory / "scout.png"
+        make_sprite(art)
+        with Image.open(art) as image:
+            frame = Image.new("RGBA", (320, 320))
+            frame.paste(image.resize((160, 140), Image.Resampling.NEAREST), (31, 40))
+            frame.save(source)
+        self.drop([source])
+        self.wait(lambda: w.canvases[0].image is not None)
+        self.assertGreaterEqual(w.canvases[0].image_rect().width(), 300)
+        w.set_zoom(2)
+        self.assertEqual(w.canvases[0].manual_scale, 2)
+        self.assertEqual(w.canvases[1].manual_scale, 2)
+        w.png_y.setValue(7)
+        w.png_y.setValue(8)
+        w.apply_edit()
+        self.assertEqual(w.png_y.value(), 0)
+        w.apply_edit(True)
+        self.assertEqual(w.png_y.value(), 8)
+        w.set_zoom(0)
+        self.wait(lambda: w.canvases[1].image is not None)
+        capture = os.environ.get("PIVOT_UX02_CAPTURE")
+        if capture:
+            self.assertTrue(w.grab().save(str(Path(capture) / "png-preview-320.png")))
+
+    def test_settings_keep_legacy_keys_and_initialize_workspace(self):
+        w = self.window
+        legacy = {"dark_mode": True, "other_tool_setting": {"keep": True}}
+        w.settings_store.save(legacy)
+        w.save_preferences(dark=False, top=False, opacity=80, png_collect=True,
+                           png_directory=str(self.directory), ase_directory=str(self.directory))
+        stored, _ = w.settings_store.read()
+        self.assertEqual({key: stored[key] for key in legacy}, legacy)
+        restored = PivotWorkspace(host="")
+        try:
+            self.assertFalse(restored.dark_theme)
+            self.assertAlmostEqual(restored.windowOpacity(), 0.8, places=2)
+            self.assertEqual(restored.png_save.currentIndex(), 1)
+            self.assertEqual(restored.ase_directory, str(self.directory))
+        finally:
+            restored.close()
+            w.set_theme(True)
 
     def test_search_preserves_hidden_batch_targets(self):
         w = self.window
@@ -332,9 +396,9 @@ class QtWorkflowTests(unittest.TestCase):
         self.assertIn("숨긴 체크 1개 포함", w.hidden_checks.text())
         self.assertEqual(w.checked_paths(hidden_only=True), [str(hidden.resolve())])
         w.png_save.setCurrentIndex(2)
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No) as confirm:
+        with patch.object(w, "confirm", return_value=False) as confirm:
             w.run_copy()
-        self.assertIn("체크 파일 2개 · 검색으로 숨겨진 1개 포함", confirm.call_args.args[2])
+        self.assertIn("체크 파일 2개 · 검색으로 숨겨진 1개 포함", confirm.call_args.args[1])
         self.assertFalse((self.directory / "_pivotfix_backup").exists())
         w.png_save.setCurrentIndex(0)
         w.run_copy()
@@ -356,8 +420,9 @@ class QtWorkflowTests(unittest.TestCase):
         w = self.window
         w.set_host("")
         png = (w.png_x, w.png_y, w.png_center, w.png_trim, w.png_flip_h, w.png_flip_v,
-               w.png_rotate, w.png_order, w.png_save, w.output_button, w.undo_button, w.action)
-        ase = (w.ase_x, w.ase_y, w.axis, w.ase_suffix, w.ase_save, w.host_button, w.action)
+               w.png_rotate, w.png_order, w.png_save, w.output_button, w.action)
+        ase = (w.ase_x, w.ase_y, w.axis, w.host_button, w.action)
+        storage = (w.ase_suffix, w.ase_save, w.ase_output)
         for dark in (True, False):
             w.set_theme(dark)
             for width in (1120, 640):
@@ -374,6 +439,15 @@ class QtWorkflowTests(unittest.TestCase):
                     w.shell.setSizes([10000, 0])
                     self.app.processEvents()
                     self.assert_unclipped(controls)
+                    if mode == 1:
+                        if w.compact_inspector:
+                            w.storage_toggle.click()
+                            QTest.qWait(40)
+                            self.assert_unclipped(storage)
+                            w.storage_toggle.click()
+                            QTest.qWait(40)
+                        else:
+                            self.assert_unclipped(storage)
                     for button in w.files_panel.findChildren(QPushButton):
                         self.assertGreaterEqual(button.width(), button.minimumSizeHint().width())
                     for spin in ((w.png_x, w.png_y) if mode == 0 else (w.ase_x, w.ase_y)):
@@ -411,9 +485,12 @@ class QtWorkflowTests(unittest.TestCase):
         sprite = self.directory / "Scout - Animation.aseprite"
         art = self.directory / "art.png"
         make_sprite(art)
+        with Image.open(art) as small:
+            enlarged = small.resize((128, 112), Image.Resampling.NEAREST)
+        enlarged.save(art)
         script = self.directory / "fixture.lua"
         script.write_text("""
-local sprite = Sprite(48, 48)
+local sprite = Sprite(320, 320)
 local layer = sprite.layers[1]
 layer.name = "Character"
 local image = Image{ fromFile = app.params["img"] }
@@ -441,46 +518,59 @@ sprite:saveAs(app.params["out"])
         tag.setCheckState(0, Qt.CheckState.Checked)
         self.window.axis.setCurrentIndex(0)
         self.assertEqual(self.window.checked_layers(), ["Character"])
-        self.dismiss_dialog("정밀 분석 · 읽기 전용", "선택 프레임 예상 보기")
+        self.dismiss_dialog("프레임별 보정 분석 · 파일 변경 없음", "선택 프레임을 미리보기에서 확인")
         QTest.mouseClick(self.window.analysis_button, Qt.MouseButton.LeftButton)
         self.wait(lambda: "분석 완료" in self.window.status.text())
         self.assertIn("2프레임", self.window.status.text())
         self.wait(lambda: "정밀 이동량" in self.window.preview_text.text())
-        self.assertEqual(self.window.analysis_button.text(), "현재 파일 분석")
+        self.assertEqual(self.window.analysis_button.text(), "현재 파일 프레임 분석")
         self.assertEqual(self.window.action.text(), "현재 파일 피봇 복사본")
         self.window.set_file_checks(False)
         self.assertFalse(self.window.batch.isEnabled())
         self.assertTrue(self.window.action.isEnabled())
+        self.window.resize(1360, 860)
+        collected = self.directory / "지정 폴더"
+        collected.mkdir()
+        self.window.ase_directory = str(collected)
         QTest.mouseClick(self.window.action, Qt.MouseButton.LeftButton)
         self.wait(lambda: "피봇 복사본 · 저장 1개" in self.window.status.text()
                   and self.window.canvases[1].image is not None)
-        destination = Path(self.window.outputs[str(sprite.resolve())])
+        destination = Path(self.window.outputs[str(sprite.resolve())][0])
         self.assertTrue(destination.is_file())
+        self.assertEqual(destination.parent, collected)
         self.assertEqual(engine.inspect_aseprite_file(destination)["frames"], 2)
         self.assertEqual(sha256(sprite.read_bytes()).digest(), source_hash)
+        self.assertGreaterEqual(self.window.canvases[0].image_rect().width(), 300)
+        capture = os.environ.get("PIVOT_UX02_CAPTURE")
+        self.window.ase_directory = None
+        self.window.refresh_controls()
+        if capture:
+            self.assertTrue(self.window.grab().save(str(Path(capture) / "aseprite-preview-320.png")))
         self.window.set_file_checks(True)
         self.capture("aseprite-workspace.png")
         self.window.resize(760, 675)
-        self.app.processEvents()
+        QTest.qWait(100)
         self.assertEqual(self.window.work.orientation(), Qt.Orientation.Vertical)
         original = self.window.canvases[0]
         self.assertLessEqual(original.mapToGlobal(original.rect().bottomLeft()).y(),
                              self.window.preview_text.mapToGlobal(QPoint()).y())
         self.window.compact_toggle.click()
-        self.app.processEvents()
-        self.assertEqual(self.window.option_title.text(), "레이어 · 태그")
+        QTest.qWait(100)
+        self.assertEqual(self.window.option_title.text(), "작업 대상 설정")
         self.assertEqual(self.window.inspector_mode.text(), "피봇 보정")
         self.assertFalse(self.window.operation_panel.isVisible())
         self.assertTrue(original.rect().contains(original.image_rect()))
-        self.assertGreater(original.display_scale() * original.devicePixelRatioF(), 1)
+        self.assertGreater(original.display_scale() * original.devicePixelRatioF(), 0.25)
         self.assertEqual(self.window.checked_layers(), ["Character"])
         self.assertEqual(tag.checkState(0), Qt.CheckState.Checked)
         self.assertEqual(self.window.frame.value(), 1)
-        table = self.window.tags
-        self.assertLessEqual(table.mapToGlobal(table.rect().bottomLeft()).y(),
-                             self.window.frame.mapToGlobal(QPoint()).y())
+        self.assertTrue(self.window.frame_bar.isVisible())
         self.assertTrue(self.window.analysis_button.isVisible())
         self.assertTrue(self.window.batch.isVisible())
+        if capture:
+            self.window.set_theme(False)
+            self.assertTrue(self.window.grab().save(str(Path(capture) / "aseprite-compact-light.png")))
+            self.window.set_theme(True)
         if os.environ.get("PIVOT_CAPTURE_DIR"):
             self.window.set_theme(False)
             self.capture("aseprite-inspector-light.png")
@@ -506,15 +596,16 @@ sprite:saveAs(app.params["out"])
         self.window.file_search.setText("Scout")
         self.assertIn("체크 2개", self.window.batch.text())
         summary = []
-        self.dismiss_dialog("배치 사전 점검", "설정 완료 1개 실행", summary)
+        self.dismiss_dialog("피봇 복사본 사전 점검", "확정 · 1개 저장", summary)
         self.window.run_pivot_batch()
         self.wait(lambda: "일괄 피봇 복사본 · 저장 1개" in self.window.status.text())
         self.assertIn("제외 1개", self.window.status.text())
         self.assertIn("체크 파일 2개 · 검색으로 숨겨진 1개 포함", summary[0])
         self.assertFalse(second.with_name("Unconfigured_pivot.aseprite").exists())
-        self.dismiss_dialog("배치 사전 점검", "기본값 포함 2개 실행")
-        self.window.run_pivot_batch()
-        self.wait(lambda: "일괄 피봇 복사본 · 저장 2개" in self.window.status.text())
+        self.dismiss_dialog("피봇 복사본 사전 점검", "확정 · 2개 저장", radio="기본값 필요 파일도 포함")
+        with patch.object(self.window, "confirm", return_value=True):
+            self.window.run_pivot_batch()
+            self.wait(lambda: "일괄 피봇 복사본 · 저장 2개" in self.window.status.text())
         self.assertTrue(second.with_name("Unconfigured_pivot.aseprite").is_file())
 
         self.window.ase_operation.setCurrentIndex(1)
@@ -523,15 +614,15 @@ sprite:saveAs(app.params["out"])
         self.window.ase_suffix.setText("_shift_{dx}")
         self.window.set_file_checks(False)
         self.window.lists[1].item(0).setCheckState(Qt.CheckState.Checked)
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+        with patch.object(self.window, "confirm", return_value=True):
             self.window.run_copy()
-        self.wait(lambda: "레이어 이동 · 저장 1개" in self.window.status.text())
+        self.wait(lambda: "이미지 위치 이동 · 저장 1개" in self.window.status.text())
         self.assertTrue(sprite.with_name(f"{sprite.stem}_shift_2.aseprite").is_file())
         self.assertEqual(sha256(sprite.read_bytes()).digest(), source_hash)
         self.window.ase_operation.setCurrentIndex(0)
         self.assertEqual(self.window.ase_x.value(), 3)
 
-    def dismiss_dialog(self, title, button_text, summary=None):
+    def dismiss_dialog(self, title, button_text, summary=None, radio=None):
         timer = QTimer(self.window, interval=25)
         deadline = monotonic() + 10
 
@@ -544,11 +635,14 @@ sprite:saveAs(app.params["out"])
                 return
             dialog = self.app.activeModalWidget()
             if isinstance(dialog, QDialog) and dialog.windowTitle() == title:
+                for choice in dialog.findChildren(QRadioButton):
+                    if radio and radio in choice.text():
+                        choice.setChecked(True)
                 for button in dialog.findChildren(QPushButton):
                     if button_text in button.text() and button.isEnabled():
                         timer.stop()
                         if summary is not None:
-                            summary.append(dialog.text())
+                            summary.append("\n".join(widget.text() for widget in dialog.findChildren(QLabel)))
                         button.click()
                         return
 

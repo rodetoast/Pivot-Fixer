@@ -886,7 +886,7 @@ write_result(result)
 '''
         return self.create_temp_lua_script(content)
 
-    def run_aseprite_pivot_apply_copy(self, path, target_layer_paths, target_frame_mode, checked_tags, offset_x=0, offset_y=0, suffix="_pivot", fix_x=True, fix_y=True):
+    def run_aseprite_pivot_apply_copy(self, path, target_layer_paths, target_frame_mode, checked_tags, offset_x=0, offset_y=0, suffix="_pivot", fix_x=True, fix_y=True, *, output_dir=None, history=None):
         if not self.validate_aseprite_path(self.exe_path):
             return {"ok": False, "error": "유효한 Aseprite 실행 파일 경로가 아닙니다."}
         if not path or not os.path.exists(path):
@@ -900,6 +900,8 @@ write_result(result)
         started = monotonic()
         try:
             target = source.with_name(safe_filename(f"{source.stem}{suffix.strip() or '_pivot'}{source.suffix}"))
+            if output_dir is not None:
+                target = Path(output_dir).absolute() / target.name
             before = fingerprint(source)
             with staged_output(target) as staged:
                 result = self._apply_pivot_to_stage(str(source), target_layer_paths, target_frame_mode,
@@ -908,7 +910,12 @@ write_result(result)
                 if result.get("ok"):
                     if fingerprint(source) != before:
                         raise OSError("Source changed during processing")
-                    result["output_path"] = str(publish_copy(staged, target, forbidden=source))
+                    snapshot = history.snapshot(staged) if history else None
+                    output = publish_copy(staged, target, forbidden=source)
+                    if history:
+                        history.record(output, snapshot)
+                        result["output_signature"] = snapshot[1]
+                    result["output_path"] = str(output)
         except (OSError, ValueError) as exc:
             result = {"ok": False, "error": str(exc)}
         status = "saved" if result.get("ok") else "clipped" if result.get("clipped_blocked") else "failed"
@@ -979,7 +986,7 @@ write_result(result)
                         pass
 
     def run_aseprite_layer_move(self, files, dx, dy, target_layers_list, target_frames_mode,
-                               tag_ranges, save_mode, suffix):
+                               tag_ranges, save_mode, suffix, *, output_dir=None, history=None):
         if not self.validate_aseprite_path(self.exe_path):
             return [{"ok": False, "error": "Aseprite 경로를 먼저 설정해주세요."}]
         if not files or not target_layers_list:
@@ -1070,11 +1077,12 @@ end
         except OSError as exc:
             return [{"ok": False, "error": str(exc)}]
         try:
-            return [self._move_one(path, script, save_mode, suffix) for path in files]
+            return [self._move_one(path, script, save_mode, suffix, output_dir=output_dir,
+                                   history=history) for path in files]
         finally:
             remove_temporary(script)
 
-    def _move_one(self, path, script, save_mode, suffix):
+    def _move_one(self, path, script, save_mode, suffix, *, output_dir=None, history=None):
         source = Path(path).absolute()
         started = monotonic()
         backup = None
@@ -1085,6 +1093,8 @@ end
                 raise OSError("Cannot overwrite a symbolic link")
             target = source if overwrite else source.with_name(
                 safe_filename(f"{source.stem}{suffix}{source.suffix}"))
+            if not overwrite and output_dir is not None:
+                target = Path(output_dir).absolute() / target.name
             before = fingerprint(source)
             with staged_output(target) as staged:
                 ok, log = self.run_aseprite_cli(
@@ -1095,6 +1105,7 @@ end
                     raise ValueError("Aseprite output could not be verified")
                 if fingerprint(source) != before:
                     raise OSError("Source changed during processing")
+                snapshot = history.snapshot(staged) if history else None
                 if overwrite:
                     backup = backup_source(source, "_aseprite_backup")
                     if fingerprint(source) != before:
@@ -1103,6 +1114,9 @@ end
                     output = target
                 else:
                     output = publish_copy(staged, target, forbidden=source)
+                if history:
+                    history.record(output, snapshot, backup, before if overwrite else None)
+                    result["output_signature"] = snapshot[1]
                 result.update(ok=True, output_path=str(output))
         except (OSError, ValueError) as exc:
             result["error"] = str(exc)
