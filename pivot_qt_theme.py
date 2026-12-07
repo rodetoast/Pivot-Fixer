@@ -32,7 +32,7 @@ QPushButton, QToolButton, QSpinBox, QComboBox, QLineEdit {
     background: #202432; border: 1px solid #50566E; border-radius: 6px; padding: 0 8px; min-height: 30px;
 }
 QToolButton { min-width: 30px; padding: 0; }
-QSpinBox, QComboBox { padding-right: 26px; }
+QSpinBox, QComboBox { padding-right: 4px; }
 QSpinBox QLineEdit { border: 0; padding: 0; min-height: 0; background: transparent; }
 QComboBox::drop-down, QSpinBox::up-button, QSpinBox::down-button {
     subcontrol-origin: padding; width: 23px; border: 0; border-left: 1px solid #393E51;

@@ -17,8 +17,8 @@ if find_spec("PySide6") is None:
 from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QMessageBox, QPlainTextEdit,
-                               QStyle, QStyleOptionComboBox, QStyleOptionSpinBox)
+from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QMessageBox, QPlainTextEdit, QScrollArea,
+                               QPushButton, QStyle, QStyleOptionComboBox, QStyleOptionSpinBox)
 
 from pivot_aseprite import AsepriteEngine
 from pivot_qt import PivotWorkspace, apply_theme, process_image
@@ -119,7 +119,7 @@ class QtWorkflowTests(unittest.TestCase):
         self.assertFalse(second.with_name("Scout - Step_pivotfix.png").exists())
         self.assertEqual(sha256(first.read_bytes()).digest(), source_hash)
         self.wait(lambda: self.window.canvases[1].image is not None)
-        self.assertEqual(self.window.options_stack.widget(0).horizontalScrollBar().maximum(), 0)
+        self.assertFalse(self.window.options_panel.findChildren(QScrollArea))
         self.capture("png-workspace.png")
         self.wheel(first_canvas, 120, Qt.KeyboardModifier.ControlModifier)
         self.assertFalse(first_canvas.fit)
@@ -137,6 +137,12 @@ class QtWorkflowTests(unittest.TestCase):
         QTimer.singleShot(100, read_dialog)
         self.window.show_history()
         self.assertIn("Scout - Idle.png · saved", report[0])
+        self.window.zoom_buttons.button(0).click()
+        self.window.resize(640, 1)
+        QTest.qWait(30)
+        self.window.resize(1, 1)
+        QTest.qWait(30)
+        self.capture("png-minimum.png")
 
     def test_latest_preview_and_responsive_split(self):
         names = ("First.png", "Second.png", "Latest.png")
@@ -163,7 +169,7 @@ class QtWorkflowTests(unittest.TestCase):
                 self.window.resize(720, 610)
                 self.app.processEvents()
                 self.assertEqual(self.window.work.orientation(), Qt.Orientation.Vertical)
-                self.assertEqual(self.window.width(), 720)
+                self.assertLess(self.window.width(), 900)
                 self.assertTrue(self.window.action.isVisible())
                 release.set()
                 self.wait(lambda: self.window.canvases[0].image is not None)
@@ -245,6 +251,11 @@ class QtWorkflowTests(unittest.TestCase):
         self.assertEqual(target.checkState(2), Qt.CheckState.Checked)
         after = self.window.center.sizes()
         self.assertAlmostEqual(before[0] / sum(before), after[0] / sum(after), delta=0.08)
+        self.window.inspector_filters[self.window.layers].clear()
+        self.window.inspector_filters[self.window.tags].clear()
+        self.app.processEvents()
+        self.assertGreater(self.window.layers.verticalScrollBar().maximum(), 0)
+        self.assertGreater(self.window.tags.verticalScrollBar().maximum(), 0)
 
     def wheel(self, widget, delta=-120, modifiers=Qt.KeyboardModifier.NoModifier):
         center = widget.rect().center()
@@ -257,15 +268,10 @@ class QtWorkflowTests(unittest.TestCase):
         self.window.resize(760, 540)
         self.app.processEvents()
         spin, combo = self.window.png_x, self.window.png_rotate
-        scroll = self.window.options_stack.widget(0).verticalScrollBar()
-        self.assertGreater(scroll.maximum(), 0)
         for widget, before in ((spin, spin.value()), (combo, combo.currentIndex())):
-            scroll.setValue(0)
             widget.setFocus()
-            scroll.setValue(0)
             self.wheel(widget)
             self.assertEqual(spin.value() if widget is spin else combo.currentIndex(), before)
-            self.assertGreater(scroll.value(), 0)
         spin.setFocus()
         QTest.keyClick(spin, Qt.Key.Key_Up)
         self.assertEqual(spin.value(), 1)
@@ -308,6 +314,66 @@ class QtWorkflowTests(unittest.TestCase):
             self.window.choose_output_folder()
         self.assertEqual(self.window.png_directory, str(self.directory))
         self.assertEqual(self.window.png_save.currentIndex(), 1)
+
+    def assert_unclipped(self, controls):
+        for control in controls:
+            with self.subTest(control=control.accessibleName() or type(control).__name__):
+                self.assertTrue(control.isVisible())
+                self.assertFalse(control.rect().isEmpty())
+                self.assertEqual(control.visibleRegion().boundingRect(), control.rect())
+
+    def test_fixed_options_at_window_and_splitter_minimum(self):
+        w = self.window
+        w.set_host("")
+        png = (w.png_x, w.png_y, w.png_center, w.png_trim, w.png_flip_h, w.png_flip_v,
+               w.png_rotate, w.png_order, w.png_save, w.output_button, w.undo_button, w.action)
+        ase = (w.ase_x, w.ase_y, w.axis, w.ase_suffix, w.ase_save, w.host_button, w.action)
+        for dark in (True, False):
+            w.set_theme(dark)
+            for width in (1120, 640):
+                for mode, controls in ((0, png), (1, ase)):
+                    w.set_mode(mode)
+                    w.resize(width, 300)
+                    QTest.qWait(30)
+                    if width == 640:
+                        w.resize(1, 1)
+                        QTest.qWait(30)
+                        self.assertEqual(w.size(), w.minimumSize())
+                    self.assertFalse(w.options_panel.findChildren(QScrollArea))
+                    w.work.setSizes([10000, 0])
+                    w.shell.setSizes([10000, 0])
+                    self.app.processEvents()
+                    self.assert_unclipped(controls)
+                    for button in w.files_panel.findChildren(QPushButton):
+                        self.assertGreaterEqual(button.width(), button.minimumSizeHint().width())
+                    for spin in ((w.png_x, w.png_y) if mode == 0 else (w.ase_x, w.ase_y)):
+                        required = max(spin.fontMetrics().horizontalAdvance(str(value))
+                                       for value in (spin.minimum(), spin.maximum()))
+                        self.assertGreaterEqual(spin.lineEdit().width(), required + 4)
+                    for combo in ((w.png_rotate, w.png_order, w.png_save) if mode == 0 else (w.axis, w.ase_save)):
+                        option = QStyleOptionComboBox()
+                        combo.initStyleOption(option)
+                        field = combo.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, option,
+                                                             QStyle.SubControl.SC_ComboBoxEditField, combo)
+                        required = max(combo.fontMetrics().horizontalAdvance(combo.itemText(i))
+                                       for i in range(combo.count()))
+                        self.assertGreaterEqual(field.width(), required)
+                    if mode == 1:
+                        w.ase_operation.setCurrentIndex(1)
+                        QTest.qWait(30)
+                        self.assert_unclipped(ase)
+                        w.ase_operation.setCurrentIndex(0)
+                        QTest.qWait(30)
+                        self.assert_unclipped((w.analysis_button, w.batch))
+                        if width == 640:
+                            w.compact_toggle.click()
+                            QTest.qWait(30)
+                            self.assert_unclipped((w.tags.viewport(), w.layers.viewport(),
+                                                   w.frame, w.ranges, w.action))
+                            w.compact_toggle.click()
+                            QTest.qWait(30)
+                            self.assert_unclipped(ase)
+        w.set_theme(True)
 
     @unittest.skipUnless(os.environ.get("PIVOT_TEST_ASEPRITE"), "real Aseprite not requested")
     def test_ase_inspect_analyze_save_and_preview(self):
@@ -377,7 +443,9 @@ sprite:saveAs(app.params["out"])
             self.window.set_theme(True)
         self.window.compact_toggle.click()
         self.app.processEvents()
-        self.capture("aseprite-workspace-narrow.png")
+        self.window.resize(1, 1)
+        QTest.qWait(30)
+        self.capture("aseprite-minimum.png")
         self.window.set_zoom(1)
         canvas = self.window.canvases[0]
         self.assertAlmostEqual(canvas.image_rect().width() * canvas.devicePixelRatioF(),
@@ -414,8 +482,6 @@ sprite:saveAs(app.params["out"])
         self.assertEqual(self.window.ase_x.value(), 3)
 
     def dismiss_dialog(self, title, button_text):
-        from PySide6.QtWidgets import QPushButton
-
         timer = QTimer(self.window, interval=25)
         deadline = monotonic() + 10
 

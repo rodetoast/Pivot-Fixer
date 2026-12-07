@@ -8,12 +8,12 @@ import shutil
 import sys
 
 from PIL import Image
-from PySide6.QtCore import QItemSelectionModel, QPoint, QPointF, QRect, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter, QPen, QShortcut, QWheelEvent
+from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QRect, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout,
     QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QPlainTextEdit,
-    QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget,
+    QPushButton, QSizePolicy, QSpinBox, QSplitter, QStackedWidget,
     QToolButton, QVBoxLayout, QWidget, QAbstractItemView, QHeaderView, QInputDialog,
     QLineEdit, QMessageBox, QTreeWidget, QTreeWidgetItem, QSlider, QBoxLayout,
 )
@@ -98,38 +98,26 @@ def read_ase_image(host, path, frame, layers=None):
     return ase_image(host, path, frame, layers, (stat.st_mtime_ns, stat.st_size))
 
 
-def scroll_parent(widget, event):
-    parent = widget.parentWidget()
-    while parent is not None:
-        if isinstance(parent, QScrollArea) and parent.verticalScrollBar().maximum() > 0:
-            viewport = parent.viewport()
-            forwarded = QWheelEvent(QPointF(viewport.mapFromGlobal(event.globalPosition().toPoint())),
-                                    event.globalPosition(), event.pixelDelta(), event.angleDelta(),
-                                    event.buttons(), event.modifiers(), event.phase(), event.inverted())
-            QApplication.sendEvent(viewport, forwarded)
-            event.accept()
-            return
-        parent = parent.parentWidget()
-    event.ignore()
-
-
 class NoWheelSpin(QSpinBox):
-    def minimumSizeHint(self):
-        return QSize(70, super().minimumSizeHint().height())
-
     def wheelEvent(self, event):
-        scroll_parent(self, event)
+        event.ignore()
 
 
 class NoWheelCombo(QComboBox):
-    def minimumSizeHint(self):
-        return QSize(min(115, super().minimumSizeHint().width()), super().minimumSizeHint().height())
-
     def wheelEvent(self, event):
-        if self.view().isVisible():
-            event.ignore()
-        else:
-            scroll_parent(self, event)
+        event.ignore()
+
+
+class OptionPages(QStackedWidget):
+    """Expose the visible form's constraints to the surrounding splitter."""
+
+    def minimumSizeHint(self):
+        page = self.currentWidget()
+        return page.minimumSizeHint().expandedTo(page.minimumSize()) if page else QSize(0, 0)
+
+    def sizeHint(self):
+        page = self.currentWidget()
+        return page.sizeHint().expandedTo(self.minimumSizeHint()) if page else self.minimumSizeHint()
 
 
 class PixelCanvas(QWidget):
@@ -298,8 +286,6 @@ class PivotWorkspace(QMainWindow):
         self.dark_theme = True
         self.split_sizes = {}
         self.compact_inspector = False
-        self.compact_page_visible = False
-        self.compact_option_sizes = None
         self.metadata = {}
         self.ase_options = {}
         self.png_documents = {}
@@ -349,7 +335,7 @@ class PivotWorkspace(QMainWindow):
         shell.setChildrenCollapsible(False)
         outer.addWidget(shell, 1)
         files, files_layout = panel()
-        files.setMinimumWidth(156)
+        self.files_panel = files
         bar = QHBoxLayout()
         files_layout.addWidget(label("작업 파일", "heading"))
         bar.addStretch()
@@ -456,8 +442,8 @@ class PivotWorkspace(QMainWindow):
         self.options_layout.addLayout(option_header)
         self.ase_operation = NoWheelCombo()
         self.ase_operation.addItems(["피봇 보정", "레이어 이동"])
-        self.options_stack = QStackedWidget()
-        self.options_stack.setMinimumHeight(30)
+        self.options_stack = OptionPages()
+        self.options_stack.currentChanged.connect(self.options_stack.updateGeometry)
         self.options_layout.addWidget(self.options_stack, 1)
         self.build_png_options()
         self.build_ase_options()
@@ -501,6 +487,9 @@ class PivotWorkspace(QMainWindow):
         for widget in self.lists:
             shortcut = QShortcut(QKeySequence("Delete"), widget, activated=self.remove_file)
             shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+        self.minimum_timer = QTimer(self, singleShot=True, interval=0)
+        self.minimum_timer.timeout.connect(self.sync_workspace_minimum)
+        root.installEventFilter(self)
         self.set_mode(0)
 
     def tool(self, title, icon, callback):
@@ -519,21 +508,28 @@ class PivotWorkspace(QMainWindow):
             painter.fillRect(glyph.rect(), QColor("#F5F3FF" if self.dark_theme else "#202435"))
         button.setIcon(QIcon(glyph))
 
-    def form_page(self):
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
+    def option_page(self):
         widget = QWidget()
         widget.setProperty("formPage", True)
+        self.options_stack.addWidget(widget)
+        return widget
+
+    @staticmethod
+    def option_form(widget):
         form = QFormLayout(widget)
-        form.setContentsMargins(1, 4, 6, 4)
+        form.setContentsMargins(1, 2, 6, 2)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        scroll.setWidget(widget)
-        self.options_stack.addWidget(scroll)
         return form
 
     def build_png_options(self):
-        form = self.form_page()
+        self.png_columns = QBoxLayout(QBoxLayout.Direction.TopToBottom, self.option_page())
+        self.png_columns.setContentsMargins(0, 0, 0, 0)
+        transform, storage = QWidget(), QWidget()
+        self.png_columns.addWidget(transform, alignment=Qt.AlignmentFlag.AlignTop)
+        self.png_columns.addWidget(storage, alignment=Qt.AlignmentFlag.AlignTop)
+        form = self.option_form(transform)
+        save = self.option_form(storage)
         self.png_x, self.png_y = (NoWheelSpin(minimum=-10000, maximum=10000) for _ in range(2))
         self.png_center = QCheckBox("가로 중앙 정렬", checked=True)
         self.png_trim = QCheckBox("가로 여백 최소화")
@@ -563,18 +559,18 @@ class PivotWorkspace(QMainWindow):
         self.png_order.currentIndexChanged.connect(self.png_changed)
         apply_all = QPushButton("모든 파일에 설정 적용")
         apply_all.clicked.connect(self.apply_png_all)
-        form.addRow(apply_all)
-        form.addRow(label("저장 설정", "section"))
+        save.addRow(apply_all)
+        save.addRow(label("저장 설정", "section"))
         self.png_save = NoWheelCombo()
         self.png_save.addItems(["원본 폴더에 복사", "한 폴더에 모아 저장", "원본 덮어쓰기"])
         self.png_save.currentIndexChanged.connect(self.refresh_controls)
-        form.addRow("저장 방식", self.png_save)
+        save.addRow("저장 방식", self.png_save)
         self.output_button = QPushButton("저장 폴더 선택")
         self.output_button.clicked.connect(self.choose_output_folder)
-        form.addRow(self.output_button)
+        save.addRow(self.output_button)
         self.undo_button = QPushButton("마지막 복사 저장 되돌리기")
         self.undo_button.clicked.connect(self.undo_png)
-        form.addRow(self.undo_button)
+        save.addRow(self.undo_button)
 
     def build_inspector(self):
         self.inspector = QWidget()
@@ -634,7 +630,7 @@ class PivotWorkspace(QMainWindow):
         return self.inspector
 
     def build_ase_options(self):
-        form = self.form_page()
+        form = self.option_form(self.option_page())
         self.host_button = QPushButton("Aseprite 경로 선택")
         self.host_button.clicked.connect(self.choose_host)
         self.host_status = label("", "muted")
@@ -669,8 +665,6 @@ class PivotWorkspace(QMainWindow):
             caption = label(axis, "coordinate")
             caption.setBuddy(control)
             control.setAccessibleName(f"{axis} 오프셋 (px)")
-            control.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            control.setMinimumWidth(65)
             row.addWidget(caption)
             row.addWidget(control, 1)
         row.addWidget(label("px", "muted"))
@@ -682,8 +676,20 @@ class PivotWorkspace(QMainWindow):
             return
         self.arrange_workspace()
 
+    def eventFilter(self, watched, event):
+        if watched is self.centralWidget() and event.type() == QEvent.Type.LayoutRequest:
+            self.minimum_timer.start()
+        return super().eventFilter(watched, event)
+
+    def sync_workspace_minimum(self):
+        required = self.minimumSizeHint().expandedTo(QSize(640, 520))
+        if self.minimumSize() != required:
+            self.setMinimumSize(required)
+
     def arrange_workspace(self):
         narrow = self.width() < 900
+        self.png_columns.setDirection(QBoxLayout.Direction.LeftToRight if narrow
+                                      else QBoxLayout.Direction.TopToBottom)
         compact = narrow and self.mode == 1
         if compact != self.compact_inspector:
             self.compact_inspector = compact
@@ -713,20 +719,9 @@ class PivotWorkspace(QMainWindow):
 
     def show_compact_page(self, inspector):
         visible = self.compact_inspector and inspector
-        was_visible = self.compact_page_visible
-        self.compact_page_visible = visible
         self.compact_toggle.setText("보정 옵션 보기" if visible else "레이어 · 태그 보기")
         self.options_stack.setCurrentWidget(self.inspector if visible else self.options_stack.widget(self.mode))
-        self.options_stack.setMinimumHeight(max(155, self.inspector.minimumSizeHint().height()) if visible else 30)
-        if visible and not was_visible and self.work.orientation() == Qt.Orientation.Vertical:
-            self.compact_option_sizes = self.work.sizes()
-            needed = self.options_panel.minimumSizeHint().height()
-            total = sum(self.work.sizes())
-            self.work.setSizes([max(0, total - needed), needed])
-        elif was_visible and not visible and self.compact_option_sizes is not None:
-            if self.work.orientation() == Qt.Orientation.Vertical:
-                self.work.setSizes(self.compact_option_sizes)
-            self.compact_option_sizes = None
+        self.minimum_timer.start()
 
     def set_zoom(self, index):
         for canvas in self.canvases:
