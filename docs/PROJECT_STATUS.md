@@ -4,4 +4,6 @@
 
 기존 [Qt 기능 대응표](ui-reviews/qt-workspace-parity/README.md)에 이어 [작업 공간 마감 및 검증](ui-reviews/qt-workspace-polish/README.md)을 시행했다. 구현 `310ad9fb9d39c50a6a04e2a0ab87208bf34bbe33`. 콤보/스핀·팝업·휠, PNG 옵션 그룹, Aseprite 좁은 옵션/검사 전환을 개선했다. Qt 7개 시험 통과와 대표 캡처 4장, 기존 엔진 14개 검증 재사용. 물리 드롭·실제 모니터 간 DPI, 설치·업데이트와 운영 배포는 미실시. Tk 비교 경로와 앱 ID는 유지하고 제품명·아이콘은 미확정이다.
 
+[고정 옵션 최소 크기 검증](ui-reviews/qt-fixed-options/README.md)을 추가했다. 구현 `8f2248b72d115fafd00f685c3698163da6c2ca9e`. 현재 옵션 페이지의 최소 크기를 스플리터와 창에 반영하고, 좁은 PNG를 두 열로 재배치했다. Qt 100% 7개 및 200% 모사 2개 통과(최소 크기 시험 중복). 실제 Windows 모니터 DPI 전환은 미검증이다.
+
 [처리 엔진·진단 기록](modernization/02-engine-diagnostics.ko.md) · [기존 운영 기록](https://github.com/rodetoast/Pivot-Fixer/blob/53d73c473ddad728e8e21933a5a394cb7f3837b2/docs/PROJECT_STATUS.md)
