@@ -1,0 +1,156 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1400 830" width="1400" height="830" role="img" aria-label="Pivot Fixer Aseprite UX design overview"><defs><pattern id="checker" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="16" height="16" fill="#2b3040"/><path d="M0 0h8v8H0zM8 8h8v8H8z" fill="#353a4c"/></pattern><g id="art"><path fill="#456a80" d="M9 4h14v4h4v16h-4v4H9v-4H5V8h4z"/><path fill="#8fc9c5" d="M9 9h14v12H9z"/><path fill="#182a39" d="M11 12h3v5h-3zM18 12h3v5h-3z"/><path fill="#ffd29b" d="M5 22h8v4H5zM19 22h8v4h-8z"/><path fill="#576278" d="M3 26h26v3H3z"/></g></defs><g font-family="Pretendard, Malgun Gothic, Noto Sans CJK KR, sans-serif"><rect x="0" y="0" width="1400" height="830" rx="0" fill="#10121A" stroke="none"/>
+<text x="18" y="23" fill="#B7B9CB" font-size="13" font-weight="600" text-anchor="start">GPT 설계 시안 · HTML 작업 공간의 벡터 참고도</text>
+<rect x="12" y="38" width="1376" height="780" rx="8" fill="#151822" stroke="#50566E"/>
+<rect x="13" y="39" width="1374" height="29" rx="6" fill="#191C2A" stroke="#393E51"/>
+<text x="25" y="58" fill="#F5F3FF" font-size="12" font-weight="400" text-anchor="start">Pivot Fixer</text>
+<text x="1365" y="58" fill="#B7B9CB" font-size="13" font-weight="400" text-anchor="end">—　□　×</text>
+<text x="25" y="99" fill="#F5F3FF" font-size="21" font-weight="700" text-anchor="start">Pivot Fixer</text>
+<rect x="148" y="77" width="52" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="174" y="97" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">PNG</text>
+<rect x="208" y="77" width="83" height="32" rx="6" fill="#302743" stroke="#9F87E4"/>
+<text x="249.5" y="97" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">Aseprite</text>
+<rect x="299" y="77" width="98" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="348" y="97" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">↶ 실행 취소</text>
+<rect x="405" y="77" width="98" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="454" y="97" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">↷ 다시 실행</text>
+<rect x="1177" y="77" width="82" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="1218" y="97" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">작업 기록</text>
+<rect x="1267" y="77" width="54" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="1294" y="97" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">도움말</text>
+<rect x="1329" y="77" width="47" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="1352.5" y="97" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">설정</text>
+<rect x="25" y="122" width="205" height="650" rx="6" fill="#202432" stroke="#393E51"/>
+<rect x="238" y="122" width="850" height="430" rx="6" fill="#202432" stroke="#393E51"/>
+<rect x="238" y="560" width="850" height="212" rx="6" fill="#202432" stroke="#393E51"/>
+<rect x="1096" y="122" width="280" height="650" rx="6" fill="#202432" stroke="#393E51"/>
+<text x="38" y="151" fill="#F5F3FF" font-size="16" font-weight="600" text-anchor="start">작업 파일</text>
+<rect x="38" y="163" width="68" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="72" y="183" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">＋ 파일</text>
+<rect x="114" y="163" width="68" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="148" y="183" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">＋ 폴더</text>
+<rect x="190" y="163" width="27" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="203.5" y="183" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">−</text>
+<rect x="38" y="203" width="179" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="48" y="224" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">파일 찾기</text>
+<rect x="38" y="245" width="179" height="35" rx="2" fill="#302743" stroke="none"/>
+<rect x="44" y="256" width="14" height="14" rx="3" fill="#7146BD" stroke="#9F87E4"/>
+<path d="M47 263l3 3 5 -6" stroke="white" stroke-width="1.5" fill="none"/>
+<text x="65" y="267" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">Example_Character…</text>
+<rect x="44" y="294" width="14" height="14" rx="3" fill="#151822" stroke="#50566E"/>
+<text x="65" y="305" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">Attack.aseprite</text>
+<text x="38" y="718" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="start">전체 2 · 선택 1 · 체크 1</text>
+<rect x="38" y="733" width="73" height="28" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="74.5" y="751" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">전체 체크</text>
+<rect x="119" y="733" width="50" height="28" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="144" y="751" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">해제</text>
+<text x="251" y="151" fill="#F5F3FF" font-size="16" font-weight="600" text-anchor="start">미리보기</text>
+<text x="837" y="151" fill="#7CBCE8" font-size="12" font-weight="400" text-anchor="start">맞춤</text>
+<rect x="866" y="132" width="47" height="30" rx="6" fill="#302743" stroke="#9F87E4"/>
+<text x="889.5" y="151" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">맞춤</text>
+<rect x="921" y="132" width="42" height="30" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="942" y="151" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">1×</text>
+<rect x="971" y="132" width="42" height="30" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="992" y="151" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">2×</text>
+<rect x="1021" y="132" width="54" height="30" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="1048" y="151" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">3×</text>
+<rect x="251" y="171" width="78" height="31" rx="6" fill="#302743" stroke="#9F87E4"/>
+<text x="290" y="190.5" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">보정 예상</text>
+<rect x="337" y="171" width="92" height="31" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="383" y="190.5" fill="#B7B9CB" font-size="13" font-weight="400" text-anchor="middle">저장된 결과</text>
+<rect x="1006" y="178" width="14" height="14" rx="3" fill="#7146BD" stroke="#9F87E4"/>
+<path d="M1009 185l3 3 5 -6" stroke="white" stroke-width="1.5" fill="none"/>
+<text x="1026" y="190" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">기준선</text>
+<text x="251" y="222" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="start">원본 · 300 × 300 px</text>
+<rect x="251" y="232" width="407" height="240" rx="0" fill="#191C2A" stroke="#393E51"/>
+<rect x="336" y="234" width="236" height="236" rx="0" fill="url(#checker)" stroke="none"/>
+<g transform="translate(396,274) scale(4.6)"><use xlink:href="#art"/></g><path d="M446 352h17 M454.5 343.5v17" stroke="#7CBCE8" stroke-width="1"/>
+<text x="666" y="222" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="start">보정 예상 · 300 × 300 px</text>
+<rect x="666" y="232" width="407" height="240" rx="0" fill="#191C2A" stroke="#393E51"/>
+<rect x="751" y="234" width="236" height="236" rx="0" fill="url(#checker)" stroke="none"/>
+<g transform="translate(803,269) scale(4.6)"><use xlink:href="#art"/></g><path d="M861 352h17 M869.5 343.5v17" stroke="#7CBCE8" stroke-width="1"/>
+<text x="251" y="492" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="start">F 10 / 99 · Idle · 보기 레이어 합성 예상</text>
+<text x="1075" y="492" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="end">Ctrl + 휠 확대/축소 · 드래그 이동</text>
+<text x="251" y="525" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">미리볼 프레임</text>
+<rect x="340" y="505" width="28" height="30" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="354" y="524" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">‹</text>
+<rect x="375" y="505" width="60" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="385" y="526" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">10</text>
+<rect x="442" y="505" width="28" height="30" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="456" y="524" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">›</text>
+<rect x="480" y="518" width="545" height="6" rx="3" fill="#393E51" stroke="none"/>
+<circle cx="534" cy="521" r="7" fill="#9F87E4"/>
+<text x="1075" y="525" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="end">/ 99</text>
+<text x="251" y="588" fill="#F5F3FF" font-size="16" font-weight="600" text-anchor="start">작업 대상</text>
+<text x="1075" y="588" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="end">체크한 레이어 · 체크한 태그에 적용</text>
+<text x="251" y="619" fill="#F5F3FF" font-size="14" font-weight="600" text-anchor="start">레이어</text>
+<text x="668" y="619" fill="#F5F3FF" font-size="14" font-weight="600" text-anchor="start">적용 프레임 범위</text>
+<rect x="668" y="629" width="407" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="678" y="650" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">체크한 태그 범위에 적용　⌄</text>
+<text x="257" y="650" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="start">이름</text>
+<text x="466" y="650" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="start">보기</text>
+<text x="568" y="650" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="start">보정</text>
+<path d="M251 659h400" stroke="#393E51"/>
+<text x="257" y="679" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">Character</text>
+<rect x="469" y="667" width="14" height="14" rx="3" fill="#7146BD" stroke="#9F87E4"/>
+<path d="M472 674l3 3 5 -6" stroke="white" stroke-width="1.5" fill="none"/>
+<rect x="571" y="667" width="14" height="14" rx="3" fill="#7146BD" stroke="#9F87E4"/>
+<path d="M574 674l3 3 5 -6" stroke="white" stroke-width="1.5" fill="none"/>
+<text x="257" y="709" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">Guides</text>
+<rect x="469" y="697" width="14" height="14" rx="3" fill="#7146BD" stroke="#9F87E4"/>
+<path d="M472 704l3 3 5 -6" stroke="white" stroke-width="1.5" fill="none"/>
+<rect x="571" y="697" width="14" height="14" rx="3" fill="#151822" stroke="#50566E"/>
+<text x="677" y="681" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="start">적용</text>
+<text x="777" y="681" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="start">태그</text>
+<text x="973" y="681" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="start">범위</text>
+<path d="M668 688h407" stroke="#393E51"/>
+<rect x="668" y="690" width="407" height="27" rx="0" fill="#302743" stroke="none"/>
+<rect x="676" y="697" width="14" height="14" rx="3" fill="#7146BD" stroke="#9F87E4"/>
+<path d="M679 704l3 3 5 -6" stroke="white" stroke-width="1.5" fill="none"/>
+<text x="777" y="708" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">Idle</text>
+<text x="973" y="708" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">1–24</text>
+<rect x="676" y="725" width="14" height="14" rx="3" fill="#151822" stroke="#50566E"/>
+<text x="777" y="736" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">Attack</text>
+<text x="973" y="736" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">25–42</text>
+<text x="251" y="757" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="start">태그 이름 클릭: 첫 프레임 미리보기 · 체크: 보정할 범위 선택</text>
+<text x="1109" y="151" fill="#F5F3FF" font-size="16" font-weight="600" text-anchor="start">보정 설정</text>
+<rect x="1109" y="163" width="122" height="32" rx="6" fill="#302743" stroke="#9F87E4"/>
+<text x="1170" y="183" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">피벗 보정</text>
+<rect x="1239" y="163" width="124" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="1301" y="183" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">이미지 위치 이동</text>
+<text x="1109" y="218" fill="#B7B9CB" font-size="13" font-weight="600" text-anchor="start">보정 위치</text>
+<text x="1109" y="244" fill="#7CBCE8" font-size="13" font-weight="400" text-anchor="start">가로</text>
+<rect x="1141" y="225" width="89" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="1151" y="246" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">0</text>
+<text x="1238" y="244" fill="#7CBCE8" font-size="13" font-weight="400" text-anchor="start">세로</text>
+<rect x="1270" y="225" width="93" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="1280" y="246" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">0</text>
+<text x="1109" y="276" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="start">단위 px · +가로 오른쪽 / +세로 위</text>
+<text x="1109" y="308" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">보정 방향</text>
+<rect x="1201" y="289" width="162" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="1211" y="310" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">가로 + 세로　⌄</text>
+<text x="1109" y="343" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="start">현재 파일의 보정 설정입니다.</text>
+<path d="M1109 355h254" stroke="#393E51"/>
+<text x="1109" y="380" fill="#F5F3FF" font-size="16" font-weight="600" text-anchor="start">저장 설정</text>
+<text x="1109" y="412" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">저장 방식</text>
+<rect x="1201" y="393" width="162" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="1211" y="414" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">복사본 저장　⌄</text>
+<circle cx="1116" cy="444" r="6" fill="#7146BD" stroke="#9F87E4"/><circle cx="1116" cy="472" r="6" fill="#151822" stroke="#B7B9CB"/>
+<text x="1130" y="449" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">각 원본 파일의 폴더</text>
+<text x="1130" y="477" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">지정 폴더에 모아 저장</text>
+<rect x="1109" y="489" width="254" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="1236" y="509" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">저장 폴더 선택</text>
+<text x="1109" y="545" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">복사본 접미사</text>
+<rect x="1210" y="525" width="153" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="1220" y="546" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="start">_pivot</text>
+<text x="1109" y="579" fill="#8ED4B4" font-size="12" font-weight="400" text-anchor="start">✓ 원본 유지 · 이름 충돌 시 번호 추가</text>
+<path d="M1109 593h254" stroke="#393E51"/>
+<rect x="1109" y="605" width="254" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="1236" y="625" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">현재 파일 보정 분석</text>
+<rect x="1109" y="645" width="254" height="32" rx="6" fill="#202432" stroke="#50566E"/>
+<text x="1236" y="665" fill="#F5F3FF" font-size="13" font-weight="400" text-anchor="middle">일괄 보정 대상 확인 · 1개</text>
+<rect x="1109" y="685" width="254" height="32" rx="6" fill="#7146BD" stroke="#9F87E4"/>
+<text x="1236" y="705" fill="#F5F3FF" font-size="13" font-weight="600" text-anchor="middle">현재 파일 복사본 생성</text>
+<text x="1109" y="743" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="start">실행 전에 저장 위치와 범위를 확인하세요.</text>
+<path d="M13 784h1374" stroke="#393E51"/>
+<text x="25" y="804" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="start">Aseprite 문서 정보 확인됨</text>
+<text x="1374" y="804" fill="#B7B9CB" font-size="12" font-weight="400" text-anchor="end">합성 예시 · 실제 Qt 구현 아님</text></g></svg>
