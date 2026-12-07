@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 from pivot_aseprite import AsepriteEngine
 from pivot_diagnostics import VERSION, configure_logging, event, read_recent_events, user_data_dir
 from pivot_png import process_image, save_png
-from pivot_files import fingerprint, safe_filename
+from pivot_files import fingerprint, safe_filename, same_path
 from pivot_file_history import FileHistory
 from pivot_workspace_state import (ase_arguments, initial_ase_options, pivot_kwargs, plan_pivot,
                                    png_defaults, predict_shift, selected_tags, shifted, suffix_pattern)
@@ -297,6 +297,7 @@ class PivotWorkspace(QMainWindow):
         self.auto_host = host is None
         self.dark_theme = True
         self.split_sizes = {}
+        self.compact_split_sizes = {}
         self.compact_inspector = False
         self.metadata = {}
         self.ase_options = {}
@@ -306,6 +307,7 @@ class PivotWorkspace(QMainWindow):
         self.result_watcher.fileChanged.connect(self.saved_file_changed)
         self.exact_preview = {}
         self.file_history = FileHistory()
+        self.history_checkpoint = 0
         self.edit_undo, self.edit_redo = [], []
         self.last_edit = None
         self.last_batch = None
@@ -350,8 +352,9 @@ class PivotWorkspace(QMainWindow):
         self.edit_forward = self.tool("편집 다시 실행", "redo", lambda: self.apply_edit(True))
         top.addWidget(self.edit_back)
         top.addWidget(self.edit_forward)
-        files_toggle = QPushButton("파일 패널", checkable=True, checked=True)
-        top.addWidget(files_toggle)
+        self.files_toggle = QPushButton("파일 패널", checkable=True, checked=True)
+        self.files_toggle.setToolTip("파일 패널 접기 / 펼치기 · 현재 파일과 체크 상태 유지")
+        top.addWidget(self.files_toggle)
         history = QPushButton("작업 기록")
         history.clicked.connect(self.show_history)
         top.addWidget(history)
@@ -366,7 +369,7 @@ class PivotWorkspace(QMainWindow):
         outer.addWidget(shell, 1)
         files, files_layout = panel()
         self.files_panel = files
-        files_toggle.toggled.connect(files.setVisible)
+        self.files_toggle.toggled.connect(self.toggle_file_panel)
         bar = QHBoxLayout()
         files_layout.addWidget(label("작업 파일", "heading"))
         bar.addStretch()
@@ -421,6 +424,7 @@ class PivotWorkspace(QMainWindow):
 
         self.work = QSplitter(Qt.Orientation.Horizontal)
         self.work.setChildrenCollapsible(False)
+        self.work.splitterMoved.connect(self.remember_compact_split)
         shell.addWidget(self.work)
         shell.setSizes([205, 865])
         shell.setStretchFactor(1, 1)
@@ -446,8 +450,10 @@ class PivotWorkspace(QMainWindow):
             zoom_bar.addWidget(button)
         zoom_bar.addStretch()
         self.zoom_buttons.idClicked.connect(self.set_zoom)
-        previews.addLayout(preview_bar)
-        previews.addLayout(zoom_bar)
+        self.preview_toolbar = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self.preview_toolbar.addLayout(preview_bar)
+        self.preview_toolbar.addLayout(zoom_bar)
+        previews.addLayout(self.preview_toolbar)
         self.canvases = [PixelCanvas(), PixelCanvas()]
         self.canvases[0].peer = self.canvases[1]
         self.canvases[1].peer = self.canvases[0]
@@ -537,6 +543,10 @@ class PivotWorkspace(QMainWindow):
         self.batch_report.clicked.connect(self.show_batch_report)
         self.batch_report.hide()
         result_line.addWidget(self.batch_report)
+        self.file_history_button = QPushButton("파일 이력")
+        self.file_history_button.setToolTip("실제 저장 파일의 실행 취소와 다시 실행")
+        self.file_history_button.clicked.connect(self.show_file_history)
+        result_line.addWidget(self.file_history_button)
         outer.addLayout(result_line)
         for key, callback in (("Ctrl+O", self.open_files), ("Ctrl+Return", self.run_copy),
                               ("Ctrl+1", lambda: self.set_mode(0)), ("Ctrl+2", lambda: self.set_mode(1)),
@@ -853,6 +863,7 @@ class PivotWorkspace(QMainWindow):
         if not compact:
             self.inspector.setVisible(self.mode == 1)
         self.show_compact_page(self.compact_toggle.isChecked())
+        self.arrange_preview_toolbar()
         self.secondary_actions.setDirection(QBoxLayout.Direction.LeftToRight if narrow
                                             else QBoxLayout.Direction.TopToBottom)
         orientation = Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal
@@ -860,6 +871,8 @@ class PivotWorkspace(QMainWindow):
             self.split_sizes[self.work.orientation()] = self.work.sizes()
             self.work.setOrientation(orientation)
             self.work.setSizes(self.split_sizes.get(orientation, [430, 240] if narrow else [610, 250]))
+            if narrow:
+                QTimer.singleShot(0, self, self.balance_compact_preview)
         if restore_center:
             self.restore_center_sizes()
             QTimer.singleShot(25, self, self.restore_center_sizes)
@@ -907,8 +920,29 @@ class PivotWorkspace(QMainWindow):
 
     def balance_compact_preview(self):
         if self.work.orientation() == Qt.Orientation.Vertical:
-            height = self.options_panel.minimumSizeHint().height() + 16
+            height = self.options_panel.minimumSizeHint().height()
+            available = self.work.height() - self.work.handleWidth()
+            if ratio := self.compact_split_sizes.get(self.options_stack.currentWidget()):
+                height = max(height, round(available * ratio))
             self.work.setSizes([max(1, self.work.height() - height), height])
+
+    def remember_compact_split(self, *_):
+        if self.work.orientation() == Qt.Orientation.Vertical:
+            sizes = self.work.sizes()
+            if sum(sizes):
+                self.compact_split_sizes[self.options_stack.currentWidget()] = sizes[1] / sum(sizes)
+
+    def arrange_preview_toolbar(self):
+        inline = self.width() < 900 and not self.files_toggle.isChecked()
+        self.preview_toolbar.setDirection(QBoxLayout.Direction.LeftToRight if inline else
+                                          QBoxLayout.Direction.TopToBottom)
+
+    def toggle_file_panel(self, visible):
+        self.files_panel.setVisible(visible)
+        self.arrange_preview_toolbar()
+        self.minimum_timer.start()
+        if self.work.orientation() == Qt.Orientation.Vertical:
+            QTimer.singleShot(0, self, self.balance_compact_preview)
 
     def refresh_inspector_mode(self):
         self.inspector_mode.setText(self.ase_operation.currentText())
@@ -1658,11 +1692,17 @@ class PivotWorkspace(QMainWindow):
         paths = self.checked_paths()
         mode = self.png_save.currentIndex()
         scope = self.checked_scope(len(paths), len(self.checked_paths(hidden_only=True)))
+        items = [(path, deepcopy(self.png_documents[path])) for path in paths]
+        renamed = {path for path, item in items if mode == 2 and not same_path(
+            path, Path(path).with_name(item["name"]))}
+        warning = (f"\n\n원본 이름도 바뀌는 {len(renamed)}개는 파일 실행 취소를 지원하지 않습니다."
+                   if renamed else "")
+        if mode == 2:
+            warning += self.large_backup_warning(path for path in paths if path not in renamed)
         if mode == 2 and not self.confirm("원본 덮어쓰기",
-                f"PNG {scope}\n이 원본을 백업한 뒤 덮어쓸까요?"):
+                f"PNG {scope}\n이 원본을 백업한 뒤 덮어쓸까요?{warning}"):
             event("qt.png.batch", "cancelled")
             return
-        items = [(path, deepcopy(self.png_documents[path])) for path in paths]
         directory = self.png_directory if mode == 1 else None
         epoch = self.settings_epoch
 
@@ -1672,10 +1712,16 @@ class PivotWorkspace(QMainWindow):
 
         def complete(results):
             totals = {status: 0 for status in ("saved", "unchanged", "failed", "partial")}
+            retained = self.retained_for_action()
+            unrecorded = 0
             for path, data, result in results:
                 totals[result.status] += 1
                 self.history.append(f"{Path(path).name} · {result.status} · {result.output_path or result.error}")
                 if result.output_path:
+                    if path in renamed or Path(result.output_path) not in retained:
+                        unrecorded += 1
+                        reason = "원본 이름 변경" if path in renamed else "파일 이력 한도"
+                        self.history.append(f"{Path(result.output_path).name} · 파일 실행 취소 미지원 · {reason}")
                     self.add_output(result.output_path)
                     if mode == 2:
                         self.update_png_path(path, str(result.output_path))
@@ -1685,8 +1731,9 @@ class PivotWorkspace(QMainWindow):
                     self.history.append(f"백업 · {result.backup_path}")
             self.set_status(f'PNG 저장 {totals["saved"]}개 · 변경 없음 {totals["unchanged"]}개 '
                             f'· 실패 {totals["failed"]}개' +
-                            (f' · 부분 성공 {totals["partial"]}개' if totals["partial"] else ""),
-                            "warning" if totals["failed"] or totals["partial"] else "success")
+                            (f' · 부분 성공 {totals["partial"]}개' if totals["partial"] else "") +
+                            (f" · 파일 이력 미기록 {unrecorded}개" if unrecorded else ""),
+                            "warning" if totals["failed"] or totals["partial"] or unrecorded else "success")
             self.refresh_controls()
             self.invalidate_preview()
 
@@ -1740,6 +1787,18 @@ class PivotWorkspace(QMainWindow):
 
         self.start_action(f"{title} 중…", lambda: self.file_history.apply(redo=redo), complete)
 
+    def retained_for_action(self):
+        return {record.path for record in self.file_history.undo if record.serial > self.history_checkpoint}
+
+    def large_backup_warning(self, paths):
+        count = 0
+        for path in paths:
+            try:
+                count += Path(path).stat().st_size > self.file_history.LIMIT
+            except OSError:
+                pass
+        return f"\n\n원본 {count}개는 백업이 이력 크기 한도를 초과해 실행 취소할 수 없습니다." if count else ""
+
     def run_ase_action(self, kind):
         path = self.current_path()
         state = deepcopy(self.ase_options.get(path))
@@ -1759,7 +1818,7 @@ class PivotWorkspace(QMainWindow):
                 return
             scope = self.checked_scope(len(paths), len(self.checked_paths(hidden_only=True)))
             if state.move_save == "overwrite" and not self.confirm("원본 덮어쓰기",
-                    f"Aseprite {scope}\n이 원본을 백업한 뒤 덮어쓸까요?"):
+                    f"Aseprite {scope}\n이 원본을 백업한 뒤 덮어쓸까요?" + self.large_backup_warning(paths)):
                 event("qt.ase.move", "cancelled")
                 return
             destination = ("각 원본 파일 · 백업 후 덮어쓰기" if state.move_save == "overwrite" else
@@ -1895,6 +1954,13 @@ class PivotWorkspace(QMainWindow):
             layout.addWidget(destination)
             table = QTreeWidget()
             table.setHeaderLabels(["파일", "상태 / 제외 이유", "레이어 · 범위", "가로 / 세로 · 방향", "접미사"])
+            table.setRootIsDecorated(False)
+            header = table.header()
+            header.setStretchLastSection(False)
+            header.resizeSection(0, 160)
+            header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+            for column in (2, 3, 4):
+                header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
             for path, args, opts, notes, error in plans:
                 state_label = error or ("기본값 필요 · " + " · ".join(notes) if notes else "설정 완료")
                 extent = ("전체" if args[1] == "all" else f"태그 {len(args[2])}개") if args else ""
@@ -1957,11 +2023,14 @@ class PivotWorkspace(QMainWindow):
             def complete(results):
                 self.finish_ase_results(results, epoch, "일괄 피봇 복사본", excluded=len(denied))
                 summary = self.status.text()
+                retained = self.retained_for_action()
                 rows = []
                 for path, result in results:
                     rows.append(f"{Path(path).name} · " + (f"저장 · {result['output_path']}" if result.get("ok") else
                         "잘림 위험 · 저장 안 함" if result.get("clipped_blocked") else
                         result.get("error") or "실패"))
+                    if result.get("ok") and result.get("output_path") and Path(result["output_path"]) not in retained:
+                        rows[-1] += " · 파일 이력 한도로 실행 취소 불가"
                 rows.extend(f"{Path(path).name} · 제외 · {error or ' · '.join(notes)}"
                             for path, _, _, notes, error in denied)
                 self.last_batch = (summary, "\n".join(rows),
@@ -2002,13 +2071,17 @@ class PivotWorkspace(QMainWindow):
         dialog.exec()
 
     def finish_ase_results(self, results, epoch, operation, *, show_saved=False, excluded=0, overwrite=False):
-        success, clipped, failure = 0, 0, 0
+        success, clipped, failure, unrecorded = 0, 0, 0, 0
+        retained = self.retained_for_action()
         for path, result in results:
             output = result.get("output_path")
             if result.get("ok"):
                 success += 1
                 if output:
                     self.add_output(output)
+                    if Path(output) not in retained:
+                        unrecorded += 1
+                        self.history.append(f"{Path(output).name} · 파일 이력 한도로 실행 취소 불가")
                 self.history.append(f"{Path(path).name} · 저장 · {output}")
                 if overwrite:
                     self.outputs.pop(path, None)
@@ -2026,13 +2099,16 @@ class PivotWorkspace(QMainWindow):
                 failure += 1
                 self.history.append(f"{Path(path).name} · {result.get('error', '실패')}")
         self.set_status(f"{operation} · 저장 {success}개 · 클리핑 {clipped}개 · 실패 {failure}개"
-                        + (f" · 제외 {excluded}개" if excluded else ""), "warning" if clipped or failure else "success")
+                        + (f" · 제외 {excluded}개" if excluded else "")
+                        + (f" · 파일 이력 미기록 {unrecorded}개" if unrecorded else ""),
+                        "warning" if clipped or failure or unrecorded else "success")
         self.refresh_controls()
         if self.mode == 1 and show_saved and self.current_path() in self.outputs:
             self.result_button.setChecked(True)
         self.invalidate_preview()
 
     def start_action(self, message, work, complete):
+        self.history_checkpoint = self.file_history.serial
         self.busy = True
         self.set_status(message)
         self.refresh_controls()
@@ -2067,39 +2143,26 @@ class PivotWorkspace(QMainWindow):
     def show_help(self, onboarding=False):
         dialog = QDialog(self)
         dialog.setWindowTitle("Pivot Fixer 도움말")
-        dialog.resize(610, 390)
+        dialog.resize(690, 510)
         layout = QVBoxLayout(dialog)
         pages = QTabWidget()
         layout.addWidget(pages, 1)
         for title, body in (
             ("시작하기", "① 작업 파일 추가\n② 보기와 보정 대상 확인 → 예상 미리보기 확인\n"
              "③ 저장 위치와 대상 확인 → 저장"),
-            ("PNG · Aseprite", "PNG: 선택한 파일의 설정을 편집합니다. 파일명을 두 번 클릭하면 저장 이름을 바꿉니다.\n\n"
-             "Aseprite: 이미지 위치 이동은 픽셀을 입력한 거리만큼 이동합니다. 피봇 보정은 픽셀의 가로 중앙·세로 하단을 "
-             "목표 피봇에 맞춥니다. 보기 체크는 합성 미리보기, 보정 체크는 실제 작업입니다. 태그 이름은 첫 프레임으로 이동하고, "
-             "태그 체크는 적용 범위에 반영됩니다. 프레임 탐색은 적용 범위를 바꾸지 않습니다."),
-            ("저장 · 이력", "활성 파일은 편집과 단일 피봇 작업, 체크 파일은 일괄 작업 대상입니다. 배치 전 사전 점검으로 "
-             "확정 대상을 확인합니다. 피봇은 복사본만 저장하며 잘림이 예상되면 차단합니다. 프레임별 분석은 저장하지 않습니다.\n\n"
-             "Ctrl+Z / Ctrl+Shift+Z는 편집 이력입니다. 실제 파일 작업은 작업 기록에서 파일 1개씩 취소·다시 실행합니다. "
-             "외부 변경 파일은 보존합니다. 세션 안에서만 지원하며 PNG 원본 이름 변경은 파일 취소 대상이 아닙니다."),
+            ("피봇 · 위치 이동", "피봇 보정은 픽셀의 가로 중앙과 세로 하단을 기준점에 맞춥니다. "
+             "이미지 위치 이동은 입력한 거리만큼 옮깁니다. 양수 세로값은 피봇 오프셋에서 위, 위치 이동에서 아래입니다."),
+            ("레이어 · 프레임", "보기 체크는 미리보기 합성에만, 보정 체크는 실제 처리에 적용됩니다. "
+             "태그 행은 첫 프레임을 보여주고, 체크는 적용 범위를 정합니다. 막대를 움직여도 체크는 그대로입니다."),
+            ("저장 · 이력", "보정 예상은 보기 레이어 합성 기준입니다. 실제 저장은 보정 레이어를 사용하며, "
+             "‘저장된 결과’는 저장 파일을 다시 읽었을 때만 표시합니다. 프레임별 분석은 파일을 저장하지 않습니다."),
             ("단축키 · 진단", "Ctrl+O 파일 추가 · Ctrl+1/2 작업 모드 · Ctrl+Enter 실행\n"
              "Ctrl+휠 확대/축소 · 드래그 이동\n\nAseprite가 연결되지 않으면 설정에서 경로와 연결 테스트를 확인하세요. "
              "오류의 상세 정보와 저장 경로는 작업 기록에서 확인할 수 있습니다."),
         ):
             page = QWidget()
             content = QVBoxLayout(page)
-            if title == "시작하기":
-                source = Image.new("RGBA", (48, 40))
-                ImageDraw.Draw(source).rectangle((8, 6, 23, 18), fill="#8ED4B4")
-                row = QHBoxLayout()
-                for heading, img in (("원본", source), ("피봇 보정 예상", shifted(source, 8, 1))):
-                    column = QVBoxLayout()
-                    column.addWidget(label(heading, "muted"))
-                    canvas = PixelCanvas()
-                    canvas.set_image(qimage(img))
-                    column.addWidget(canvas, 1)
-                    row.addLayout(column, 1)
-                content.addLayout(row, 1)
+            self.add_help_example(content, pages.count())
             words = label(body)
             words.setWordWrap(True)
             content.addWidget(words)
@@ -2114,6 +2177,118 @@ class PivotWorkspace(QMainWindow):
         dialog.exec()
         if onboarding and never.isChecked():
             self.save_preferences(onboarding_seen=True)
+
+    @staticmethod
+    def add_help_example(layout, index):
+        if index == 2:
+            row = QHBoxLayout()
+            layers, tags = QTreeWidget(), QTreeWidget()
+            for tree, headers in ((layers, ["레이어", "보기", "보정"]), (tags, ["태그", "프레임"])):
+                tree.setRootIsDecorated(False)
+                tree.setHeaderLabels(headers)
+                tree.setUniformRowHeights(True)
+                tree.setMaximumHeight(145)
+                row.addWidget(tree, 1)
+            for name, edit in (("Character", True), ("Guides", False)):
+                item = QTreeWidgetItem(layers, [name])
+                item.setCheckState(1, CHECKED)
+                item.setCheckState(2, CHECKED if edit else Qt.CheckState.Unchecked)
+            for name, span, start in (("Idle", "1–6", 1), ("Run", "7–12", 7)):
+                item = QTreeWidgetItem(tags, [name, span])
+                item.setData(0, ROLE, start)
+                item.setCheckState(0, CHECKED if start == 1 else Qt.CheckState.Unchecked)
+            for column in (1, 2):
+                layers.header().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+            layout.addLayout(row)
+            frame_row = QHBoxLayout()
+            caption = label("미리볼 프레임 1 / 12", "muted")
+            slider = QSlider(Qt.Orientation.Horizontal, minimum=1, maximum=12)
+            slider.setAccessibleName("예시 프레임 탐색")
+            slider.valueChanged.connect(lambda frame: caption.setText(f"미리볼 프레임 {frame} / 12"))
+            tags.itemClicked.connect(lambda item, _: slider.setValue(item.data(0, ROLE)))
+            frame_row.addWidget(caption)
+            frame_row.addWidget(slider, 1)
+            layout.addLayout(frame_row)
+            return
+        if index not in (0, 1, 3):
+            return
+        source = Image.new("RGBA", (48, 40))
+        draw = ImageDraw.Draw(source)
+        draw.rectangle((6, 7, 17, 16), fill="#8ED4B4")
+        draw.rectangle((9, 4, 14, 7), fill="#8ED4B4")
+        draw.rectangle((13, 9, 14, 10), fill="#253B36")
+        pivot = shifted(source, 12, 3)
+        if index == 3:
+            overlay = pivot.copy()
+            ImageDraw.Draw(overlay).line((6, 31, 41, 31), fill="#FFD29B", width=1)
+            examples = (("보정 예상 · 보기 레이어", overlay), ("저장된 결과 · 파일에서 읽음", pivot))
+        else:
+            examples = (("원본", source), ("피봇 기준에 맞춤", pivot))
+            if index == 1:
+                examples += (("오른쪽 5 px 이동", shifted(source, 5, 0)),)
+        row = QHBoxLayout()
+        for title, img in examples:
+            column = QVBoxLayout()
+            column.addWidget(label(title, "section"))
+            canvas = PixelCanvas()
+            canvas.setFixedHeight(156)
+            canvas.fit = False
+            canvas.manual_scale = 3
+            canvas.set_image(qimage(img))
+            column.addWidget(canvas, 1)
+            row.addLayout(column, 1)
+        layout.addLayout(row)
+        if index == 3:
+            compare = QHBoxLayout()
+            for title, message in (
+                ("편집 실행 취소", "Ctrl+Z · 옵션만 되돌림\n저장 파일은 그대로"),
+                ("파일 이력", "하단 파일 이력 · 실제 파일 1개씩\n검증한 복사본 또는 덮어쓰기만"),
+            ):
+                box, line = panel()
+                line.addWidget(label(title, "section"))
+                line.addWidget(label(message, "muted"))
+                compare.addWidget(box, 1)
+            layout.addLayout(compare)
+
+    def show_file_history(self):
+        dialog = QDialog(QApplication.activeModalWidget() or self)
+        dialog.setWindowTitle("파일 작업 이력")
+        dialog.resize(600, 280)
+        layout = QVBoxLayout(dialog)
+        history = self.file_history
+        usage = history.retained_bytes / (1024 * 1024)
+        count = len(history.undo) + len(history.redo)
+        layout.addWidget(label(f"현재 세션 · {count}/{history.MAX_ENTRIES}개 · "
+                               f"{usage:.1f}/{history.LIMIT / (1024 * 1024):.0f} MiB", "heading"))
+        notes = label("실제 파일을 한 개씩 되돌리거나 다시 실행합니다. 오래되거나 한도를 초과한 작업은 "
+                      "목록에 남지 않습니다. 원본 이름이 바뀌는 PNG 덮어쓰기는 지원하지 않습니다.", "muted")
+        notes.setWordWrap(True)
+        layout.addWidget(notes)
+        for redo, title, stack in ((False, "파일 작업 실행 취소", history.undo),
+                                    (True, "파일 작업 다시 실행", history.redo)):
+            row = QHBoxLayout()
+            button = QPushButton(title, enabled=bool(stack) and not self.busy)
+            path = ElidedLabel()
+            path.setTextFormat(Qt.TextFormat.PlainText)
+            path.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            if stack:
+                item = stack[-1]
+                path.set_text(f"{item.path.name} · {'덮어쓰기' if item.backup else '복사본'}")
+                path.setToolTip(str(item.path))
+            else:
+                path.set_text("기록된 파일 없음")
+            button.clicked.connect(lambda _checked=False, redo=redo: dialog.done(2 if redo else 1))
+            row.addWidget(path, 1)
+            row.addWidget(button)
+            layout.addLayout(row)
+        layout.addStretch(1)
+        close = QPushButton("닫기")
+        close.clicked.connect(dialog.reject)
+        close.setDefault(True)
+        layout.addWidget(close, alignment=Qt.AlignmentFlag.AlignRight)
+        choice = dialog.exec()
+        if choice:
+            self.change_saved_file(redo=choice == 2)
 
     def save_preferences(self, **values):
         self.preferences.update(values)
@@ -2245,19 +2420,10 @@ class PivotWorkspace(QMainWindow):
         report = "\n\n".join(part for part in (history, recent) if part) or "표시할 작업 기록이 없습니다."
         details = QPlainTextEdit(report, readOnly=True)
         layout.addWidget(details)
-        disk = QHBoxLayout()
-        for redo, title, stack in ((False, "파일 작업 실행 취소", self.file_history.undo),
-                                    (True, "파일 작업 다시 실행", self.file_history.redo)):
-            action = QPushButton(title, enabled=bool(stack) and not self.busy)
-            if stack:
-                action.setToolTip(stack[-1].path.name)
-            def run(_checked=False, redo=redo):
-                dialog.accept()
-                self.change_saved_file(redo)
-            action.clicked.connect(run)
-            disk.addWidget(action)
-        layout.addLayout(disk)
         row = QHBoxLayout()
+        file_history = QPushButton("파일 이력")
+        file_history.clicked.connect(self.show_file_history)
+        row.addWidget(file_history)
         copy = QPushButton("복사")
         copy.clicked.connect(lambda: QApplication.clipboard().setText(report))
         row.addWidget(copy)

@@ -55,3 +55,27 @@ class FileHistoryTests(unittest.TestCase):
         second.backup_path.write_bytes(b"damaged backup")
         self.assertTrue(self.history.apply()[1])
         self.assertEqual(self.path.read_bytes(), saved)
+
+    def test_retention_limit_and_oversized_output(self):
+        self.history.MAX_ENTRIES = 1
+        first = save_png(self.path, "first.png", self.options, history=self.history)
+        second = save_png(self.path, "second.png", self.options, history=self.history)
+        self.assertEqual([item.path for item in self.history.undo], [second.output_path])
+        self.history.LIMIT = 1
+        oversized = save_png(self.path, "oversized.png", self.options, history=self.history)
+        self.assertEqual(oversized.status, "saved")
+        self.assertTrue(oversized.output_path.exists())
+        # The older retained action is not mistaken for the unrecorded latest save.
+        self.assertEqual([item.path for item in self.history.undo], [second.output_path])
+        self.assertTrue(first.output_path.exists())
+
+    def test_unrecordable_overwrite_does_not_offer_older_action_for_same_path(self):
+        first = save_png(self.path, self.path.name, self.options, overwrite=True, history=self.history)
+        self.assertEqual(first.status, "saved")
+        self.history.LIMIT = 1
+        next_result = save_png(self.path, self.path.name, dict(self.options, offset_y=4),
+                               overwrite=True, history=self.history)
+        self.assertEqual(next_result.status, "saved")
+        self.assertFalse(self.history.undo)
+        self.assertTrue(first.backup_path.exists())
+        self.assertTrue(next_result.backup_path.exists())

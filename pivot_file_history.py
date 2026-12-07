@@ -14,6 +14,7 @@ class FileChange:
     current: tuple
     backup: Path | None
     backup_hash: str | None
+    serial: int
 
     def apply(self, *, redo):
         try:
@@ -54,10 +55,12 @@ class FileChange:
 
 class FileHistory:
     LIMIT = 64 * 1024 * 1024
+    MAX_ENTRIES = 50
 
     def __init__(self):
         self.undo = []
         self.redo = []
+        self.serial = 0
 
     def snapshot(self, staged):
         signature = fingerprint(staged)
@@ -72,11 +75,19 @@ class FileHistory:
     def record(self, path, snapshot, backup=None, before=None):
         self.redo.clear()
         data, signature = snapshot
-        if data is None:
+        path = Path(path)
+        if data is None or (backup is not None and before[2] > self.LIMIT):
+            if backup is not None:
+                self.undo[:] = [item for item in self.undo if item.path != path]
             return
-        self.undo.append(FileChange(Path(path), data, signature, backup, before[-1] if before else None))
-        while len(self.undo) > 50 or sum(len(item.data) for item in self.undo) > self.LIMIT:
+        self.serial += 1
+        self.undo.append(FileChange(path, data, signature, backup, before[-1] if before else None, self.serial))
+        while len(self.undo) > self.MAX_ENTRIES or self.retained_bytes > self.LIMIT:
             self.undo.pop(0)
+
+    @property
+    def retained_bytes(self):
+        return sum(len(item.data) for stack in (self.undo, self.redo) for item in stack)
 
     def apply(self, *, redo=False):
         src, dst = (self.redo, self.undo) if redo else (self.undo, self.redo)

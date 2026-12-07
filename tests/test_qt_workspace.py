@@ -18,10 +18,11 @@ from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QMessageBox, QPlainTextEdit, QScrollArea,
-                               QLabel, QPushButton, QRadioButton, QStyle, QStyleOptionComboBox, QStyleOptionSpinBox)
+                               QLabel, QPushButton, QRadioButton, QSlider, QStyle, QStyleOptionComboBox,
+                               QStyleOptionSpinBox, QTabWidget, QTreeWidget)
 
 from pivot_aseprite import AsepriteEngine
-from pivot_qt import PivotWorkspace, apply_theme, process_image
+from pivot_qt import PixelCanvas, PivotWorkspace, apply_theme, process_image, qimage
 from pivot_settings import SettingsStore
 
 
@@ -93,6 +94,183 @@ class QtWorkflowTests(unittest.TestCase):
             self.assertFalse(grabbed.isNull())
             self.assertTrue(grabbed.save(str(path)))
             print(f"{filename}: {grabbed.width()} × {grabbed.height()} px, DPR {grabbed.devicePixelRatio()}")
+
+    def review_dialog(self, title, review):
+        timer = QTimer(self.window, interval=25)
+        errors = []
+        finished = []
+        deadline = monotonic() + 15
+
+        def visit():
+            dialog = self.app.activeModalWidget()
+            if isinstance(dialog, QDialog) and dialog.windowTitle() == title:
+                timer.stop()
+                try:
+                    review(dialog)
+                except Exception as exc:
+                    errors.append(exc)
+                finally:
+                    finished.append(True)
+                    dialog.reject()
+            elif monotonic() > deadline:
+                timer.stop()
+                errors.append(AssertionError(f"Dialog not shown: {title}"))
+                finished.append(True)
+        timer.timeout.connect(visit)
+        timer.start()
+
+        def check():
+            self.wait(lambda: bool(finished))
+            if errors:
+                raise errors[0]
+        return check
+
+    def capture_dialog(self, dialog, name):
+        folder = os.environ.get("PIVOT_UX02_FOLLOWUP_CAPTURE")
+        if folder:
+            self.app.processEvents()
+            self.assertTrue(dialog.grab().save(str(Path(folder) / name)))
+
+    def test_followup_help_and_settings_dialogs(self):
+        def help_review(dialog):
+            tabs = dialog.findChild(QTabWidget)
+            self.assertEqual(tabs.count(), 5)
+            tabs.setCurrentIndex(1)
+            self.assertEqual(len(tabs.currentWidget().findChildren(PixelCanvas)), 3)
+            self.capture_dialog(dialog, "help-pivot-move.png")
+            tabs.setCurrentIndex(2)
+            page = tabs.currentWidget()
+            _, tags = page.findChildren(QTreeWidget)
+            item = tags.topLevelItem(1)
+            tags.itemClicked.emit(item, 0)
+            self.assertEqual(page.findChild(QSlider).value(), 7)
+            self.assertEqual(item.checkState(0), Qt.CheckState.Unchecked)
+            self.capture_dialog(dialog, "help-layers-frames.png")
+            tabs.setCurrentIndex(3)
+            self.assertEqual(len(tabs.currentWidget().findChildren(PixelCanvas)), 2)
+            self.capture_dialog(dialog, "help-saved-history.png")
+
+        check = self.review_dialog("Pivot Fixer 도움말", help_review)
+        self.window.show_help()
+        check()
+
+        def settings_review(dialog):
+            tabs = dialog.findChild(QTabWidget)
+            self.assertEqual(tabs.count(), 4)
+            tabs.setCurrentIndex(1)
+            self.capture_dialog(dialog, "settings-workspace.png")
+        check = self.review_dialog("작업 공간 설정", settings_review)
+        self.window.show_settings()
+        check()
+
+    def test_followup_compact_preview_preserves_split(self):
+        w = self.window
+        w.set_mode(1)
+        w.resize(842, 770)
+        w.compact_toggle.setChecked(True)
+        QTest.qWait(100)
+        def show_images():
+            for canvas in w.canvases:
+                canvas.set_image(qimage(Image.new("RGBA", (320, 320), "#8ED4B4")))
+        show_images()
+        before = w.canvases[0].display_scale()
+        w.files_toggle.setChecked(False)
+        QTest.qWait(100)
+        show_images()
+        after = w.canvases[0].display_scale()
+        print(f"Compact 320px fit: {before:.3f}x -> {after:.3f}x after folding file panel")
+        self.assertGreater(after, before)
+        self.assertFalse(w.options_panel.findChildren(QScrollArea))
+        w.work.moveSplitter(w.work.sizes()[0] - 30, 1)
+        sizes = w.work.sizes()
+        current = w.options_stack.currentWidget()
+        self.assertIn(current, w.compact_split_sizes)
+        w.storage_toggle.setChecked(True)
+        w.compact_toggle.setChecked(True)
+        QTest.qWait(100)
+        self.assertEqual(w.options_stack.currentWidget(), current)
+        self.assertAlmostEqual(w.work.sizes()[0], sizes[0], delta=10)
+        w.files_toggle.setChecked(True)
+        self.assertTrue(w.files_panel.isVisible())
+
+    def test_followup_file_history_warns_and_exposes_only_retained_files(self):
+        w = self.window
+        source = self.directory / "Scout.png"
+        make_sprite(source)
+        self.drop([source])
+        w.png_y.setValue(2)
+        w.png_documents[str(source.resolve())]["name"] = "Renamed.png"
+        w.png_save.setCurrentIndex(2)
+        with patch.object(w, "confirm", return_value=False) as confirm:
+            w.run_copy()
+        self.assertIn("이름도 바뀌는 1개", confirm.call_args.args[1])
+        self.assertTrue(source.exists())
+        w.png_save.setCurrentIndex(0)
+        with patch.object(w.file_history, "LIMIT", 1):
+            w.run_copy()
+            self.wait(lambda: "파일 이력 미기록 1개" in w.status.text())
+        self.assertTrue((self.directory / "Renamed.png").exists())
+        self.assertFalse(w.file_history.undo)
+
+        def history_review(dialog):
+            summary = " ".join(item.text() for item in dialog.findChildren(QLabel))
+            self.assertIn("현재 세션 · 0/50개", summary)
+            self.assertIn("원본 이름이 바뀌는", summary)
+            commands = [b for b in dialog.findChildren(QPushButton) if b.text() != "닫기"]
+            self.assertFalse(any(button.isEnabled() for button in commands))
+        check = self.review_dialog("파일 작업 이력", history_review)
+        w.file_history_button.click()
+        check()
+
+    @unittest.skipUnless(os.environ.get("PIVOT_TEST_ASEPRITE"), "real Aseprite not requested")
+    def test_followup_real_analysis_and_preflight_dialogs(self):
+        engine = AsepriteEngine(self.window.host)
+        art = self.directory / "Art.png"
+        make_sprite(art)
+        sprite = self.directory / "Scout.aseprite"
+        other = self.directory / "Runner.aseprite"
+        script = self.directory / "dialog_fixture.lua"
+        script.write_text("""
+local sprite = Sprite(320, 320)
+local layer = sprite.layers[1]
+layer.name = "Character"
+local image = Image{ fromFile = app.params["png"] }
+sprite:newCel(layer, 1, image, Point(4, 5))
+sprite:newEmptyFrame()
+sprite:newCel(layer, 2, image, Point(110, 15))
+local tag = sprite:newTag(1, 2)
+tag.name = "Idle"
+sprite:saveAs(app.params["output"])
+""", encoding="utf-8")
+        ok, detail = engine.run_aseprite_cli(["--script-param", f"png={art}", "--script-param",
+                                             f"output={sprite}", "--script", script])
+        self.assertTrue(ok, detail)
+        other.write_bytes(sprite.read_bytes())
+        source = sprite.read_bytes()
+        self.drop([sprite, other])
+        w = self.window
+        self.wait(lambda: w.mode == 1 and bool(w.ase_options.get(w.current_path())))
+        w.ranges.setCurrentIndex(1)
+
+        def analysis_review(dialog):
+            table = dialog.findChild(QTreeWidget)
+            self.assertEqual(table.topLevelItemCount(), 2)
+            self.assertTrue(all(table.topLevelItem(i).text(4) for i in range(2)))
+            self.capture_dialog(dialog, "frame-analysis.png")
+        check = self.review_dialog("프레임별 보정 분석 · 파일 변경 없음", analysis_review)
+        w.analysis_button.click()
+        check()
+
+        def batch_review(dialog):
+            table = dialog.findChild(QTreeWidget)
+            self.assertEqual(table.topLevelItemCount(), 2)
+            self.assertTrue(any("기본값 필요" in table.topLevelItem(i).text(1) for i in range(2)))
+            self.capture_dialog(dialog, "batch-preflight.png")
+        check = self.review_dialog("피봇 복사본 사전 점검", batch_review)
+        w.batch.click()
+        check()
+        self.assertFalse(list(self.directory.glob("*_pivot.aseprite")))
+        self.assertEqual(sprite.read_bytes(), source)
 
     def test_png_drop_keyboard_pixels_save(self):
         first, second = [self.directory / name for name in ("Scout - Idle.png", "Scout - Step.png")]
