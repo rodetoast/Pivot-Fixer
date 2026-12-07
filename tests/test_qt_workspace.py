@@ -15,9 +15,10 @@ if find_spec("PySide6") is None:
     raise unittest.SkipTest("Qt prototype requirements are optional")
 
 from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
-from PySide6.QtGui import QDragEnterEvent, QDropEvent
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPlainTextEdit
+from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QMessageBox, QPlainTextEdit,
+                               QStyle, QStyleOptionComboBox, QStyleOptionSpinBox)
 
 from pivot_aseprite import AsepriteEngine
 from pivot_qt import PivotWorkspace, apply_theme, process_image
@@ -100,7 +101,7 @@ class QtWorkflowTests(unittest.TestCase):
         QTest.keyClick(self.window.lists[0], Qt.Key.Key_Down)
         self.assertEqual(self.window.current_path(), str(second.resolve()))
         QTest.keyClick(self.window.lists[0], Qt.Key.Key_Space)
-        self.assertIn("체크 1개", self.window.file_count.text())
+        self.assertIn("체크 1", self.window.file_count.text())
         QTest.keyClick(self.window.lists[0], Qt.Key.Key_Up)
         self.window.png_trim.setChecked(True)
         self.window.png_y.setValue(2)
@@ -118,7 +119,12 @@ class QtWorkflowTests(unittest.TestCase):
         self.assertFalse(second.with_name("Scout - Step_pivotfix.png").exists())
         self.assertEqual(sha256(first.read_bytes()).digest(), source_hash)
         self.wait(lambda: self.window.canvases[1].image is not None)
+        self.assertEqual(self.window.options_stack.widget(0).horizontalScrollBar().maximum(), 0)
         self.capture("png-workspace.png")
+        self.wheel(first_canvas, 120, Qt.KeyboardModifier.ControlModifier)
+        self.assertFalse(first_canvas.fit)
+        self.assertGreater(first_canvas.manual_scale, 1)
+        self.assertIn("×", self.window.zoom_label.text())
 
         report = []
 
@@ -224,6 +230,84 @@ class QtWorkflowTests(unittest.TestCase):
         self.window.tags.setCurrentItem(match)
         self.assertEqual(self.window.frame.value(), 23)
         self.assertEqual(match.checkState(0), Qt.CheckState.Unchecked)
+        path_before = self.window.current_path()
+        self.window.center.setSizes([280, 280])
+        before = self.window.center.sizes()
+        self.window.resize(760, 580)
+        self.app.processEvents()
+        self.window.compact_toggle.click()
+        self.assertTrue(self.window.tags.isVisible())
+        self.window.resize(1120, 700)
+        self.app.processEvents()
+        self.assertEqual(self.window.current_path(), path_before)
+        self.assertEqual(self.window.frame.value(), 23)
+        self.assertEqual(target.checkState(1), Qt.CheckState.Unchecked)
+        self.assertEqual(target.checkState(2), Qt.CheckState.Checked)
+        after = self.window.center.sizes()
+        self.assertAlmostEqual(before[0] / sum(before), after[0] / sum(after), delta=0.08)
+
+    def wheel(self, widget, delta=-120, modifiers=Qt.KeyboardModifier.NoModifier):
+        center = widget.rect().center()
+        event = QWheelEvent(QPointF(center), QPointF(widget.mapToGlobal(center)), QPoint(),
+                            QPoint(0, delta), Qt.MouseButton.NoButton, modifiers,
+                            Qt.ScrollPhase.NoScrollPhase, False)
+        self.app.sendEvent(widget, event)
+
+    def test_wheel_controls_popup_and_theme(self):
+        self.window.resize(760, 540)
+        self.app.processEvents()
+        spin, combo = self.window.png_x, self.window.png_rotate
+        scroll = self.window.options_stack.widget(0).verticalScrollBar()
+        self.assertGreater(scroll.maximum(), 0)
+        for widget, before in ((spin, spin.value()), (combo, combo.currentIndex())):
+            scroll.setValue(0)
+            widget.setFocus()
+            scroll.setValue(0)
+            self.wheel(widget)
+            self.assertEqual(spin.value() if widget is spin else combo.currentIndex(), before)
+            self.assertGreater(scroll.value(), 0)
+        spin.setFocus()
+        QTest.keyClick(spin, Qt.Key.Key_Up)
+        self.assertEqual(spin.value(), 1)
+
+        combo.addItems([str(index) for index in range(35)])
+        combo.showPopup()
+        view = combo.view()
+        popup_scroll = view.verticalScrollBar()
+        self.app.processEvents()
+        self.assertTrue(view.isVisible())
+        self.assertGreater(popup_scroll.maximum(), 0)
+        self.wheel(view.viewport())
+        self.assertGreater(popup_scroll.value(), 0)
+        self.assertEqual(combo.currentIndex(), 0)
+        combo.hidePopup()
+
+        try:
+            for dark in (True, False):
+                self.window.set_theme(dark)
+                self.app.processEvents()
+                for widget, option, control, parts in (
+                    (combo, QStyleOptionComboBox(), QStyle.ComplexControl.CC_ComboBox,
+                     [QStyle.SubControl.SC_ComboBoxArrow]),
+                    (spin, QStyleOptionSpinBox(), QStyle.ComplexControl.CC_SpinBox,
+                     [QStyle.SubControl.SC_SpinBoxUp, QStyle.SubControl.SC_SpinBoxDown]),
+                ):
+                    widget.initStyleOption(option)
+                    for part in parts:
+                        rect = widget.style().subControlRect(control, option, part, widget)
+                        self.assertFalse(rect.isEmpty())
+                        self.assertTrue(widget.rect().contains(rect), (widget.rect(), rect))
+        finally:
+            self.window.set_theme(True)
+
+    def test_folder_cancel_preserves_save_plan(self):
+        with patch.object(QFileDialog, "getExistingDirectory", return_value=str(self.directory)):
+            self.window.choose_output_folder()
+        self.assertEqual(self.window.png_save.currentIndex(), 1)
+        with patch.object(QFileDialog, "getExistingDirectory", return_value=""):
+            self.window.choose_output_folder()
+        self.assertEqual(self.window.png_directory, str(self.directory))
+        self.assertEqual(self.window.png_save.currentIndex(), 1)
 
     @unittest.skipUnless(os.environ.get("PIVOT_TEST_ASEPRITE"), "real Aseprite not requested")
     def test_ase_inspect_analyze_save_and_preview(self):
@@ -280,11 +364,19 @@ sprite:saveAs(app.params["out"])
         original = self.window.canvases[0]
         self.assertLessEqual(original.mapToGlobal(original.rect().bottomLeft()).y(),
                              self.window.preview_text.mapToGlobal(QPoint()).y())
+        self.window.compact_toggle.click()
+        self.app.processEvents()
         table = self.window.tags
         self.assertLessEqual(table.mapToGlobal(table.rect().bottomLeft()).y(),
                              self.window.frame.mapToGlobal(QPoint()).y())
         self.assertTrue(self.window.analysis_button.isVisible())
         self.assertTrue(self.window.batch.isVisible())
+        if os.environ.get("PIVOT_CAPTURE_DIR"):
+            self.window.set_theme(False)
+            self.capture("aseprite-inspector-light.png")
+            self.window.set_theme(True)
+        self.window.compact_toggle.click()
+        self.app.processEvents()
         self.capture("aseprite-workspace-narrow.png")
         self.window.set_zoom(1)
         canvas = self.window.canvases[0]

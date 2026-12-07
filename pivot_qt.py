@@ -8,12 +8,12 @@ import shutil
 import sys
 
 from PIL import Image
-from PySide6.QtCore import QItemSelectionModel, QPoint, QRect, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter, QPen, QShortcut
+from PySide6.QtCore import QItemSelectionModel, QPoint, QPointF, QRect, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter, QPen, QShortcut, QWheelEvent
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout,
     QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QPlainTextEdit,
-    QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QStyle,
+    QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget,
     QToolButton, QVBoxLayout, QWidget, QAbstractItemView, QHeaderView, QInputDialog,
     QLineEdit, QMessageBox, QTreeWidget, QTreeWidgetItem, QSlider, QBoxLayout,
 )
@@ -24,7 +24,7 @@ from pivot_png import process_image, save_png, undo_created_file
 from pivot_files import safe_filename
 from pivot_workspace_state import (ase_arguments, initial_ase_options, pivot_kwargs, plan_pivot,
                                    png_defaults, predict_shift, selected_tags, shifted, suffix_pattern)
-from pivot_qt_theme import EDGE, TEXT, apply_theme
+from pivot_qt_theme import EDGE, ICONS, apply_theme
 from pivot_settings import default_store
 
 ASE_SUFFIXES = {".ase", ".aseprite"}
@@ -98,20 +98,46 @@ def read_ase_image(host, path, frame, layers=None):
     return ase_image(host, path, frame, layers, (stat.st_mtime_ns, stat.st_size))
 
 
+def scroll_parent(widget, event):
+    parent = widget.parentWidget()
+    while parent is not None:
+        if isinstance(parent, QScrollArea) and parent.verticalScrollBar().maximum() > 0:
+            viewport = parent.viewport()
+            forwarded = QWheelEvent(QPointF(viewport.mapFromGlobal(event.globalPosition().toPoint())),
+                                    event.globalPosition(), event.pixelDelta(), event.angleDelta(),
+                                    event.buttons(), event.modifiers(), event.phase(), event.inverted())
+            QApplication.sendEvent(viewport, forwarded)
+            event.accept()
+            return
+        parent = parent.parentWidget()
+    event.ignore()
+
+
 class NoWheelSpin(QSpinBox):
+    def minimumSizeHint(self):
+        return QSize(70, super().minimumSizeHint().height())
+
     def wheelEvent(self, event):
-        event.ignore()
+        scroll_parent(self, event)
 
 
 class NoWheelCombo(QComboBox):
+    def minimumSizeHint(self):
+        return QSize(min(115, super().minimumSizeHint().width()), super().minimumSizeHint().height())
+
     def wheelEvent(self, event):
-        event.ignore()
+        if self.view().isVisible():
+            event.ignore()
+        else:
+            scroll_parent(self, event)
 
 
 class PixelCanvas(QWidget):
+    zoom_changed = Signal()
+
     def __init__(self):
         super().__init__()
-        self.setMinimumHeight(72)
+        self.setMinimumHeight(56)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setAccessibleName("픽셀 미리보기")
         self.image = None
@@ -130,15 +156,15 @@ class PixelCanvas(QWidget):
     def set_image(self, image):
         self.image = image
         self.update()
+        self.zoom_changed.emit()
 
     def available_scale(self):
         room = self.rect().adjusted(10, 10, -10, -10)
         return min(room.width() / self.image.width(), room.height() / self.image.height())
 
-    def image_rect(self):
+    def display_scale(self):
         if self.image is None:
-            return QRect()
-        image = self.image
+            return 0.0
         scale = self.available_scale()
         if not self.fit:
             scale = self.manual_scale / self.devicePixelRatioF()
@@ -148,7 +174,14 @@ class PixelCanvas(QWidget):
             density = self.devicePixelRatioF()
             if scale * density >= 1:
                 scale = int(scale * density) / density
-        width, height = max(1, round(image.width() * scale)), max(1, round(image.height() * scale))
+        return scale
+
+    def image_rect(self):
+        if self.image is None:
+            return QRect()
+        scale = self.display_scale()
+        width = max(1, round(self.image.width() * scale))
+        height = max(1, round(self.image.height() * scale))
         return QRect((self.width() - width) // 2 + self.pan.x(),
                      (self.height() - height) // 2 + self.pan.y(), width, height)
 
@@ -182,6 +215,11 @@ class PixelCanvas(QWidget):
                 canvas.manual_scale = scale
                 canvas.update()
         event.accept()
+        self.zoom_changed.emit()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.zoom_changed.emit()
 
     def paintEvent(self, _):
         with QPainter(self) as painter:
@@ -201,7 +239,7 @@ class PixelCanvas(QWidget):
                     painter.drawImage(QPoint(x, y), self.tile)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
             painter.drawImage(area, self.image)
-            painter.setPen(QPen(QColor("#8ED4B4"), 1))
+            painter.setPen(QPen(QColor("#7CBCE8"), 1))
             center = QPoint(area.x() + area.width() // 2, area.y() + area.height() // 2)
             if self.guides:
                 painter.drawLine(center.x() - 5, center.y(), center.x() + 5, center.y())
@@ -215,6 +253,16 @@ def label(text, role=None):
     if role:
         widget.setProperty("role", role)
     return widget
+
+
+class ElidedLabel(QLabel):
+    def set_text(self, text):
+        self.full_text = text
+        self.setText(self.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, self.width()))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.set_text(getattr(self, "full_text", ""))
 
 
 def panel():
@@ -248,6 +296,10 @@ class PivotWorkspace(QMainWindow):
         self.host = host if host is not None else default_store().read()[0].get("aseprite_path")
         self.auto_host = host is None
         self.dark_theme = True
+        self.split_sizes = {}
+        self.compact_inspector = False
+        self.compact_page_visible = False
+        self.compact_option_sizes = None
         self.metadata = {}
         self.ase_options = {}
         self.png_documents = {}
@@ -275,7 +327,7 @@ class PivotWorkspace(QMainWindow):
         outer.setSpacing(10)
         top = QHBoxLayout()
         top.addWidget(label("Pivot Fixer", "title"))
-        top.addStretch()
+        top.addSpacing(10)
         self.mode_buttons = QButtonGroup(self)
         for i, title in enumerate(("PNG", "Aseprite")):
             button = QPushButton(title, checkable=True)
@@ -283,6 +335,7 @@ class PivotWorkspace(QMainWindow):
             button.setChecked(i == 0)
             top.addWidget(button)
         self.mode_buttons.idClicked.connect(self.set_mode)
+        top.addStretch()
         history = QPushButton("작업 기록")
         history.clicked.connect(self.show_history)
         top.addWidget(history)
@@ -292,7 +345,7 @@ class PivotWorkspace(QMainWindow):
             top.addWidget(button)
         outer.addLayout(top)
 
-        shell = QSplitter(Qt.Orientation.Horizontal)
+        shell = self.shell = QSplitter(Qt.Orientation.Horizontal)
         shell.setChildrenCollapsible(False)
         outer.addWidget(shell, 1)
         files, files_layout = panel()
@@ -300,13 +353,17 @@ class PivotWorkspace(QMainWindow):
         bar = QHBoxLayout()
         files_layout.addWidget(label("작업 파일", "heading"))
         bar.addStretch()
-        self.add_button = self.tool("파일 추가 (Ctrl+O)", QStyle.StandardPixmap.SP_DialogOpenButton, self.open_files)
-        self.remove_button = self.tool("목록에서 제거 (Delete)", QStyle.StandardPixmap.SP_DialogDiscardButton,
-                                       self.remove_file)
+        self.add_button = self.tool("파일 추가 (Ctrl+O)", "file", self.open_files)
+        self.remove_button = self.tool("목록에서 제거 (Delete)", "remove", self.remove_file)
         bar.addWidget(self.add_button)
-        bar.addWidget(self.tool("폴더 추가", QStyle.StandardPixmap.SP_DirIcon, self.open_folder))
+        bar.addWidget(self.tool("폴더 추가", "folder", self.open_folder))
         bar.addWidget(self.remove_button)
         files_layout.addLayout(bar)
+        self.file_search = QLineEdit(placeholderText="파일 찾기")
+        self.file_search.setAccessibleName("파일 찾기")
+        self.file_search.textChanged.connect(self.filter_files)
+        self.file_queries = ["", ""]
+        files_layout.addWidget(self.file_search)
         self.files_stack = QStackedWidget()
         self.lists = [file_list(), file_list()]
         for i, widget in enumerate(self.lists):
@@ -318,6 +375,14 @@ class PivotWorkspace(QMainWindow):
         self.lists[0].setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.lists[0].itemDoubleClicked.connect(self.rename_png)
         files_layout.addWidget(self.files_stack, 1)
+        self.empty_files = label("파일이나 폴더를 추가하세요.", "muted")
+        self.empty_files.setWordWrap(True)
+        files_layout.addWidget(self.empty_files)
+        self.active_file = ElidedLabel()
+        self.active_file.setTextFormat(Qt.TextFormat.PlainText)
+        self.active_file.setProperty("role", "muted")
+        self.active_file.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        files_layout.addWidget(self.active_file)
         self.file_count = label("0개", "muted")
         files_layout.addWidget(self.file_count)
         file_tools = QHBoxLayout()
@@ -340,6 +405,8 @@ class PivotWorkspace(QMainWindow):
         preview_bar = QHBoxLayout()
         preview_bar.addWidget(label("미리보기", "heading"))
         preview_bar.addStretch()
+        self.zoom_label = label("", "coordinate")
+        preview_bar.addWidget(self.zoom_label)
         self.result_button = QPushButton("저장 결과", checkable=True)
         self.result_button.toggled.connect(self.toggle_result)
         preview_bar.addWidget(self.result_button)
@@ -357,6 +424,8 @@ class PivotWorkspace(QMainWindow):
         self.canvases = [PixelCanvas(), PixelCanvas()]
         self.canvases[0].peer = self.canvases[1]
         self.canvases[1].peer = self.canvases[0]
+        for canvas in self.canvases:
+            canvas.zoom_changed.connect(self.update_zoom_label)
         self.image_labels = [label("원본", "muted"), label("보정 결과", "muted")]
         comparison = QHBoxLayout()
         for heading, canvas in zip(self.image_labels, self.canvases):
@@ -378,16 +447,36 @@ class PivotWorkspace(QMainWindow):
 
         options, self.options_layout = panel()
         self.options_panel = options
-        self.options_layout.addWidget(label("보정 옵션", "heading"))
+        option_header = QHBoxLayout()
+        option_header.addWidget(label("보정 옵션", "heading"))
+        option_header.addStretch()
+        self.compact_toggle = QPushButton("레이어 · 태그", checkable=True)
+        self.compact_toggle.toggled.connect(self.show_compact_page)
+        option_header.addWidget(self.compact_toggle)
+        self.options_layout.addLayout(option_header)
         self.ase_operation = NoWheelCombo()
         self.ase_operation.addItems(["피봇 보정", "레이어 이동"])
-        self.options_layout.addWidget(self.ase_operation)
         self.options_stack = QStackedWidget()
         self.options_stack.setMinimumHeight(30)
         self.options_layout.addWidget(self.options_stack, 1)
         self.build_png_options()
         self.build_ase_options()
         self.ase_operation.currentIndexChanged.connect(self.ase_controls)
+        operation_row = QHBoxLayout()
+        self.operation_group = QButtonGroup(self)
+        for i, title in enumerate(("피봇 보정", "레이어 이동")):
+            button = QPushButton(title, checkable=True)
+            button.setChecked(i == 0)
+            self.operation_group.addButton(button, i)
+            operation_row.addWidget(button)
+        self.operation_group.idClicked.connect(self.ase_operation.setCurrentIndex)
+        self.ase_operation.currentIndexChanged.connect(
+            lambda index: self.operation_group.button(index).setChecked(True))
+        self.operation_panel = QWidget()
+        self.operation_panel.setLayout(operation_row)
+        operation_row.setContentsMargins(0, 0, 0, 0)
+        self.options_layout.insertWidget(1, self.operation_panel)
+        self.ase_operation.hide()
         self.action = QPushButton()
         self.action.setProperty("role", "primary")
         self.action.clicked.connect(self.run_copy)
@@ -416,21 +505,25 @@ class PivotWorkspace(QMainWindow):
 
     def tool(self, title, icon, callback):
         button = QToolButton()
-        glyph = self.style().standardIcon(icon).pixmap(18, 18)
-        with QPainter(glyph) as painter:
-            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
-            painter.fillRect(glyph.rect(), QColor(TEXT))
-        button.setIcon(QIcon(glyph))
+        button.setProperty("glyph", icon)
+        self.style_tool(button)
         button.setToolTip(title)
         button.setAccessibleName(title)
         button.clicked.connect(callback)
         return button
 
+    def style_tool(self, button):
+        glyph = QIcon(str(ICONS / (button.property("glyph") + ".svg"))).pixmap(18, 18)
+        with QPainter(glyph) as painter:
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+            painter.fillRect(glyph.rect(), QColor("#F5F3FF" if self.dark_theme else "#202435"))
+        button.setIcon(QIcon(glyph))
+
     def form_page(self):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         widget = QWidget()
+        widget.setProperty("formPage", True)
         form = QFormLayout(widget)
         form.setContentsMargins(1, 4, 6, 4)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
@@ -453,11 +546,16 @@ class PivotWorkspace(QMainWindow):
         self.png_scope = label("", "muted")
         self.png_scope.setWordWrap(True)
         form.addRow(self.png_scope)
-        for name, control in (("가로 오프셋", self.png_x), ("세로 오프셋", self.png_y),
-                              ("회전", self.png_rotate), ("적용 순서", self.png_order)):
-            form.addRow(name, control)
-        for control in (self.png_center, self.png_trim, self.png_flip_h, self.png_flip_v):
+        form.addRow(label("위치 및 여백", "section"))
+        form.addRow(self.offset_row(self.png_x, self.png_y))
+        for control in (self.png_center, self.png_trim):
             form.addRow(control)
+        form.addRow(label("이미지 변환", "section"))
+        for control in (self.png_flip_h, self.png_flip_v):
+            form.addRow(control)
+        form.addRow("회전", self.png_rotate)
+        form.addRow("적용 순서", self.png_order)
+        for control in (self.png_center, self.png_trim, self.png_flip_h, self.png_flip_v):
             control.toggled.connect(self.png_changed)
         self.png_x.valueChanged.connect(self.png_changed)
         self.png_y.valueChanged.connect(self.png_changed)
@@ -466,6 +564,7 @@ class PivotWorkspace(QMainWindow):
         apply_all = QPushButton("모든 파일에 설정 적용")
         apply_all.clicked.connect(self.apply_png_all)
         form.addRow(apply_all)
+        form.addRow(label("저장 설정", "section"))
         self.png_save = NoWheelCombo()
         self.png_save.addItems(["원본 폴더에 복사", "한 폴더에 모아 저장", "원본 덮어쓰기"])
         self.png_save.currentIndexChanged.connect(self.refresh_controls)
@@ -491,9 +590,10 @@ class PivotWorkspace(QMainWindow):
         self.layers = QTreeWidget()
         self.layers.setHeaderLabels(["레이어", "보기", "수정"])
         self.layers.setUniformRowHeights(True)
-        self.layers.setMinimumHeight(50)
+        self.layers.setMinimumHeight(44)
         self.layers.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.layers.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.layers.header().setStretchLastSection(False)
         self.layers.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.layers.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.layers.header().setSectionsClickable(True)
@@ -502,8 +602,9 @@ class PivotWorkspace(QMainWindow):
         self.tags = QTreeWidget()
         self.tags.setHeaderLabels(["태그", "프레임"])
         self.tags.setUniformRowHeights(True)
-        self.tags.setMinimumHeight(50)
+        self.tags.setMinimumHeight(44)
         self.tags.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.tags.header().setStretchLastSection(False)
         self.tags.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.tags.header().setSectionsClickable(True)
         self.tags.header().sectionClicked.connect(lambda col: self.toggle_tree(self.tags, 0) if not col else None)
@@ -539,8 +640,9 @@ class PivotWorkspace(QMainWindow):
         self.host_status = label("", "muted")
         self.host_status.setWordWrap(True)
         self.ase_x, self.ase_y = (NoWheelSpin(minimum=-10000, maximum=10000) for _ in range(2))
-        form.addRow("가로 오프셋", self.ase_x)
-        form.addRow("세로 오프셋", self.ase_y)
+        self.offset_hint = label("피벗 오프셋 · +Y 위", "muted")
+        form.addRow(self.offset_hint)
+        form.addRow(self.offset_row(self.ase_x, self.ase_y))
         self.axis = NoWheelCombo()
         self.axis.addItems(["X + Y", "X", "Y", "없음"])
         form.addRow("보정 축", self.axis)
@@ -558,6 +660,22 @@ class PivotWorkspace(QMainWindow):
         self.analysis_button = QPushButton("정밀 분석")
         self.analysis_button.clicked.connect(lambda: self.run_ase_action("analyze"))
 
+    @staticmethod
+    def offset_row(x, y):
+        widget = QWidget()
+        row = QHBoxLayout(widget)
+        row.setContentsMargins(0, 0, 0, 0)
+        for axis, control in (("X", x), ("Y", y)):
+            caption = label(axis, "coordinate")
+            caption.setBuddy(control)
+            control.setAccessibleName(f"{axis} 오프셋 (px)")
+            control.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            control.setMinimumWidth(65)
+            row.addWidget(caption)
+            row.addWidget(control, 1)
+        row.addWidget(label("px", "muted"))
+        return widget
+
     def resizeEvent(self, event_):
         super().resizeEvent(event_)
         if not hasattr(self, "secondary_actions"):
@@ -566,18 +684,49 @@ class PivotWorkspace(QMainWindow):
 
     def arrange_workspace(self):
         narrow = self.width() < 900
-        stacked_inspector = narrow and self.mode == 1
-        self.setMinimumHeight(665 if stacked_inspector else 520)
-        self.preview_panel.setMinimumHeight(168 if stacked_inspector else 0)
-        self.inspector.setMinimumHeight(168 if stacked_inspector else 0)
+        compact = narrow and self.mode == 1
+        if compact != self.compact_inspector:
+            self.compact_inspector = compact
+            self.inspector.setProperty("compactInspector", compact)
+            for child in self.inspector.findChildren(QFrame):
+                if child.property("panel"):
+                    child.style().unpolish(child)
+                    child.style().polish(child)
+            if compact:
+                self.split_sizes["center"] = self.center.sizes()
+                self.options_stack.addWidget(self.inspector)
+            else:
+                self.options_stack.removeWidget(self.inspector)
+                self.center.addWidget(self.inspector)
+                self.center.setSizes(self.split_sizes.get("center", [390, 190]))
+        self.compact_toggle.setVisible(compact)
+        if not compact:
+            self.inspector.setVisible(self.mode == 1)
+        self.show_compact_page(self.compact_toggle.isChecked())
         self.secondary_actions.setDirection(QBoxLayout.Direction.LeftToRight if narrow
                                             else QBoxLayout.Direction.TopToBottom)
         orientation = Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal
         if orientation != self.work.orientation():
+            self.split_sizes[self.work.orientation()] = self.work.sizes()
             self.work.setOrientation(orientation)
-            self.work.setSizes([380, 195] if narrow else [610, 250])
-        if stacked_inspector and self.center.sizes()[0] < 168:
-            self.center.setSizes([200, 175])
+            self.work.setSizes(self.split_sizes.get(orientation, [285, 300] if narrow else [610, 250]))
+
+    def show_compact_page(self, inspector):
+        visible = self.compact_inspector and inspector
+        was_visible = self.compact_page_visible
+        self.compact_page_visible = visible
+        self.compact_toggle.setText("보정 옵션 보기" if visible else "레이어 · 태그 보기")
+        self.options_stack.setCurrentWidget(self.inspector if visible else self.options_stack.widget(self.mode))
+        self.options_stack.setMinimumHeight(max(155, self.inspector.minimumSizeHint().height()) if visible else 30)
+        if visible and not was_visible and self.work.orientation() == Qt.Orientation.Vertical:
+            self.compact_option_sizes = self.work.sizes()
+            needed = self.options_panel.minimumSizeHint().height()
+            total = sum(self.work.sizes())
+            self.work.setSizes([max(0, total - needed), needed])
+        elif was_visible and not visible and self.compact_option_sizes is not None:
+            if self.work.orientation() == Qt.Orientation.Vertical:
+                self.work.setSizes(self.compact_option_sizes)
+            self.compact_option_sizes = None
 
     def set_zoom(self, index):
         for canvas in self.canvases:
@@ -585,6 +734,17 @@ class PivotWorkspace(QMainWindow):
             canvas.manual_scale = 1
             canvas.pan = QPoint()
             canvas.update()
+        self.update_zoom_label()
+
+    def update_zoom_label(self):
+        canvas = self.canvases[0]
+        scale = canvas.display_scale() * canvas.devicePixelRatioF()
+        self.zoom_label.setText(f"{scale:.2f}".rstrip("0").rstrip(".") + "×" if scale else "—")
+        if not canvas.fit and canvas.manual_scale != 1:
+            self.zoom_buttons.setExclusive(False)
+            for button in self.zoom_buttons.buttons():
+                button.setChecked(False)
+            self.zoom_buttons.setExclusive(True)
 
     def set_guides(self, checked):
         for canvas in self.canvases:
@@ -602,12 +762,15 @@ class PivotWorkspace(QMainWindow):
         self.result_button.blockSignals(False)
 
     def set_mode(self, mode):
+        self.file_queries[self.mode] = self.file_search.text()
         self.mode = mode
+        self.file_search.setText(self.file_queries[mode])
+        self.filter_files(self.file_search.text())
         self.mode_buttons.button(mode).setChecked(True)
         self.files_stack.setCurrentIndex(mode)
         self.options_stack.setCurrentIndex(mode)
         self.inspector.setVisible(mode == 1)
-        self.ase_operation.setVisible(mode == 1)
+        self.operation_panel.setVisible(mode == 1)
         self.arrange_workspace()
         if mode == 1 and self.auto_host and not AsepriteEngine.validate_aseprite_path(self.host):
             self.auto_host = False
@@ -634,23 +797,34 @@ class PivotWorkspace(QMainWindow):
         return [widget.item(i).data(ROLE) for i in range(widget.count())
                 if widget.item(i).checkState() == CHECKED]
 
+    def filter_files(self, query):
+        widget = self.lists[self.mode]
+        query = query.strip().casefold()
+        for index in range(widget.count()):
+            item = widget.item(index)
+            item.setHidden(query not in item.text().casefold())
+
     def refresh_controls(self, *_):
         widget = self.lists[self.mode]
         count = len(self.checked_paths())
         path = self.current_path()
-        self.file_count.setText(f"{widget.count()}개 · 체크 {count}개")
+        self.file_count.setText(f"전체 {widget.count()} · 선택 {len(widget.selectedItems())} · 체크 {count}")
+        self.empty_files.setVisible(not widget.count())
+        self.active_file.set_text(f"활성 · {widget.currentItem().text()}" if path else "활성 파일 없음")
+        self.active_file.setToolTip(path or "")
         self.remove_button.setEnabled(widget.currentItem() is not None)
         self.result_button.setEnabled(path in self.outputs)
         valid = AsepriteEngine.validate_aseprite_path(self.host)
-        self.host_status.setText("Aseprite 실행 경로 확인됨" if valid else "Aseprite 실행 경로 필요")
+        self.host_status.setText("Aseprite 경로 확인 · 파일 검사 전" if valid and path not in self.metadata else
+                                 "Aseprite 문서 정보 확인" if valid else "Aseprite 실행 경로 필요")
+        self.host_button.setVisible(not valid)
         self.host_button.setEnabled(not self.busy)
-        self.output_button.setEnabled(self.png_save.currentIndex() == 1)
         self.undo_button.setEnabled(bool(self.undo_records) and not self.busy)
         self.png_scope.setText(f"설정 편집 · 선택 {len(self.lists[0].selectedItems())}개")
         pivot = self.ase_operation.currentIndex() == 0
         active = self.ase_options.get(path) if self.mode == 1 else None
         ready = False
-        if valid and active and not self.busy:
+        if valid and active and path in self.metadata and not self.busy:
             try:
                 ase_arguments(active, self.metadata[path], pivot=pivot)
                 ready = True
@@ -662,15 +836,24 @@ class PivotWorkspace(QMainWindow):
         self.batch.setText(f"일괄 피봇 복사본 · {count}개")
         self.batch.setEnabled(bool(self.mode == 1 and valid and count and not self.busy))
         if self.mode == 0:
-            self.action.setText(f"체크 파일 저장 · {count}개")
+            verb = "백업 후 덮어쓰기" if self.png_save.currentIndex() == 2 else "체크 파일 저장"
+            self.action.setText(f"{verb} · {count}개")
             self.action.setEnabled(not self.busy and bool(count) and
                                    (self.png_save.currentIndex() != 1 or self.png_directory is not None))
         elif pivot:
             self.action.setText("선택 파일 피봇 복사본")
             self.action.setEnabled(ready)
         else:
-            self.action.setText(f"체크 파일 레이어 이동 · {count}개")
+            verb = "백업 후 레이어 이동" if active and active.move_save == "overwrite" else "체크 파일 레이어 이동"
+            self.action.setText(f"{verb} · {count}개")
             self.action.setEnabled(ready and bool(count))
+        danger = (self.mode == 0 and self.png_save.currentIndex() == 2) or (
+            self.mode == 1 and not pivot and active and active.move_save == "overwrite")
+        role = "danger" if danger else "primary"
+        if self.action.property("role") != role:
+            self.action.setProperty("role", role)
+            self.action.style().unpolish(self.action)
+            self.action.style().polish(self.action)
 
     def open_files(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "작업 파일 추가", "",
@@ -731,6 +914,7 @@ class PivotWorkspace(QMainWindow):
         if not self.lists[self.mode].count() and self.lists[1 - self.mode].count():
             self.set_mode(1 - self.mode)
         self.refresh_controls()
+        self.filter_files(self.file_search.text())
         self.set_status(f"PNG {counts[0]}개 · Aseprite {counts[1]}개 추가" if any(counts) else "추가할 파일 없음")
 
     def remove_file(self):
@@ -786,7 +970,8 @@ class PivotWorkspace(QMainWindow):
         chosen = QFileDialog.getExistingDirectory(self, "저장 폴더 선택")
         if chosen:
             self.png_directory = chosen
-            self.output_button.setText(Path(chosen).name)
+            self.png_save.setCurrentIndex(1)
+            self.output_button.setText("저장 폴더 변경")
             self.output_button.setToolTip(chosen)
             self.refresh_controls()
 
@@ -816,7 +1001,7 @@ class PivotWorkspace(QMainWindow):
         path = next((candidate for candidate in candidates if AsepriteEngine.validate_aseprite_path(candidate)), None)
         if path:
             self.set_host(path)
-            self.set_status("Aseprite 실행 파일을 찾았습니다.", "success")
+            self.set_status("Aseprite 실행 경로를 찾았습니다.")
         else:
             self.set_status("Aseprite 실행 파일을 찾지 못했습니다.", "warning")
 
@@ -919,6 +1104,7 @@ class PivotWorkspace(QMainWindow):
         try:
             self.axis.setEnabled(pivot)
             self.ase_save.setEnabled(not pivot)
+            self.offset_hint.setText("피벗 오프셋 · +Y 위" if pivot else "이동 거리 · +Y 아래")
             self.ase_x.setValue((state.pivot_x if pivot else state.move_x) if state else 0)
             self.ase_y.setValue((state.pivot_y if pivot else state.move_y) if state else 0)
             self.ase_suffix.setText((state.pivot_suffix if pivot else state.move_suffix)
@@ -1432,6 +1618,9 @@ class PivotWorkspace(QMainWindow):
     def set_theme(self, enabled):
         self.dark_theme = enabled
         apply_theme(QApplication.instance(), dark=enabled)
+        for button in self.findChildren(QToolButton):
+            if button.property("glyph"):
+                self.style_tool(button)
         self.set_status(self.status.text(), self.status.property("state") or "")
 
     def show_history(self):
