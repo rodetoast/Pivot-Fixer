@@ -6,4 +6,6 @@
 
 [고정 옵션 최소 크기 검증](ui-reviews/qt-fixed-options/README.md)을 추가했다. 구현 `8f2248b72d115fafd00f685c3698163da6c2ca9e`. 현재 옵션 페이지의 최소 크기를 스플리터와 창에 반영하고, 좁은 PNG를 두 열로 재배치했다. Qt 100% 7개 및 200% 모사 2개 통과(최소 크기 시험 중복). 실제 Windows 모니터 DPI 전환은 미검증이다.
 
+[중앙 검토 후 최종 UI 마감](ui-reviews/qt-final-polish/README.md) 구현 `a38c644c1201693f605cce49674db4ae426f7b5c`. 현재 파일/체크 배치 구분, 검색으로 숨긴 체크 범위, 취합 경로 및 좁은 검사기를 마감했다. 관련 Qt 고유 6개 시험 통과. 물리 드롭·Windows DPI·네이티브 저장 위치와 주요 작업 흐름은 배포 전 실사용 검증으로 남긴다.
+
 [처리 엔진·진단 기록](modernization/02-engine-diagnostics.ko.md) · [기존 운영 기록](https://github.com/rodetoast/Pivot-Fixer/blob/53d73c473ddad728e8e21933a5a394cb7f3837b2/docs/PROJECT_STATUS.md)
