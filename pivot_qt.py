@@ -160,7 +160,8 @@ class PixelCanvas(QWidget):
             if self.peer is not None and self.peer.isVisible() and self.peer.image is not None:
                 scale = min(scale, self.peer.available_scale())
             density = self.devicePixelRatioF()
-            if scale * density >= 1:
+            # A fit between 1x and 2x is especially useful in the compact inspector.
+            if scale * density >= 2:
                 scale = int(scale * density) / density
         return scale
 
@@ -371,6 +372,13 @@ class PivotWorkspace(QMainWindow):
         files_layout.addWidget(self.active_file)
         self.file_count = label("0개", "muted")
         files_layout.addWidget(self.file_count)
+        self.filter_count = label("", "muted")
+        self.filter_count.setWordWrap(True)
+        files_layout.addWidget(self.filter_count)
+        self.hidden_checks = label("")
+        self.hidden_checks.setProperty("state", "warning")
+        self.hidden_checks.setWordWrap(True)
+        files_layout.addWidget(self.hidden_checks)
         file_tools = QHBoxLayout()
         for title, handler in (("전체 체크", lambda: self.set_file_checks(True)),
                                ("해제", lambda: self.set_file_checks(False)),
@@ -434,7 +442,10 @@ class PivotWorkspace(QMainWindow):
         options, self.options_layout = panel()
         self.options_panel = options
         option_header = QHBoxLayout()
-        option_header.addWidget(label("보정 옵션", "heading"))
+        self.option_title = label("보정 옵션", "heading")
+        option_header.addWidget(self.option_title)
+        self.inspector_mode = label("", "muted")
+        option_header.addWidget(self.inspector_mode)
         option_header.addStretch()
         self.compact_toggle = QPushButton("레이어 · 태그", checkable=True)
         self.compact_toggle.toggled.connect(self.show_compact_page)
@@ -458,6 +469,7 @@ class PivotWorkspace(QMainWindow):
         self.operation_group.idClicked.connect(self.ase_operation.setCurrentIndex)
         self.ase_operation.currentIndexChanged.connect(
             lambda index: self.operation_group.button(index).setChecked(True))
+        self.ase_operation.currentIndexChanged.connect(self.refresh_inspector_mode)
         self.operation_panel = QWidget()
         self.operation_panel.setLayout(operation_row)
         operation_row.setContentsMargins(0, 0, 0, 0)
@@ -568,6 +580,11 @@ class PivotWorkspace(QMainWindow):
         self.output_button = QPushButton("저장 폴더 선택")
         self.output_button.clicked.connect(self.choose_output_folder)
         save.addRow(self.output_button)
+        self.output_path_label = ElidedLabel()
+        self.output_path_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.output_path_label.setProperty("role", "muted")
+        self.output_path_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        save.addRow(self.output_path_label)
         self.undo_button = QPushButton("마지막 복사 저장 되돌리기")
         self.undo_button.clicked.connect(self.undo_png)
         save.addRow(self.undo_button)
@@ -719,9 +736,18 @@ class PivotWorkspace(QMainWindow):
 
     def show_compact_page(self, inspector):
         visible = self.compact_inspector and inspector
+        self.option_title.setText("레이어 · 태그" if visible else "보정 옵션")
         self.compact_toggle.setText("보정 옵션 보기" if visible else "레이어 · 태그 보기")
+        self.inspector_mode.setVisible(visible)
+        self.refresh_inspector_mode()
+        self.operation_panel.setVisible(self.mode == 1 and not visible)
+        for canvas in self.canvases:
+            canvas.setMinimumHeight(88 if visible else 56)
         self.options_stack.setCurrentWidget(self.inspector if visible else self.options_stack.widget(self.mode))
         self.minimum_timer.start()
+
+    def refresh_inspector_mode(self):
+        self.inspector_mode.setText(self.ase_operation.currentText())
 
     def set_zoom(self, index):
         for canvas in self.canvases:
@@ -787,10 +813,15 @@ class PivotWorkspace(QMainWindow):
         self.refresh_controls()
         self.invalidate_preview()
 
-    def checked_paths(self):
+    def checked_paths(self, *, hidden_only=False):
         widget = self.lists[self.mode]
         return [widget.item(i).data(ROLE) for i in range(widget.count())
-                if widget.item(i).checkState() == CHECKED]
+                if widget.item(i).checkState() == CHECKED and (not hidden_only or widget.item(i).isHidden())]
+
+    @staticmethod
+    def checked_scope(total, hidden):
+        summary = f"체크 파일 {total}개"
+        return f"{summary} · 검색으로 숨겨진 {hidden}개 포함" if hidden else summary
 
     def filter_files(self, query):
         widget = self.lists[self.mode]
@@ -798,12 +829,27 @@ class PivotWorkspace(QMainWindow):
         for index in range(widget.count()):
             item = widget.item(index)
             item.setHidden(query not in item.text().casefold())
+        self.refresh_file_counts()
+
+    def refresh_file_counts(self):
+        widget = self.lists[self.mode]
+        checked = self.checked_paths()
+        hidden = len(self.checked_paths(hidden_only=True))
+        self.file_count.setText(f"전체 {widget.count()} · 선택 {len(widget.selectedItems())} · 체크 {len(checked)}")
+        searching = bool(self.file_search.text().strip())
+        self.filter_count.setVisible(searching)
+        if searching:
+            matches = sum(not widget.item(i).isHidden() for i in range(widget.count()))
+            self.filter_count.setText(f"검색 결과 {matches}개")
+        self.hidden_checks.setVisible(bool(hidden))
+        if hidden:
+            self.hidden_checks.setText(f"일괄 대상에 숨긴 체크 {hidden}개 포함")
 
     def refresh_controls(self, *_):
         widget = self.lists[self.mode]
         count = len(self.checked_paths())
         path = self.current_path()
-        self.file_count.setText(f"전체 {widget.count()} · 선택 {len(widget.selectedItems())} · 체크 {count}")
+        self.refresh_file_counts()
         self.empty_files.setVisible(not widget.count())
         self.active_file.set_text(f"활성 · {widget.currentItem().text()}" if path else "활성 파일 없음")
         self.active_file.setToolTip(path or "")
@@ -815,6 +861,12 @@ class PivotWorkspace(QMainWindow):
         self.host_button.setVisible(not valid)
         self.host_button.setEnabled(not self.busy)
         self.undo_button.setEnabled(bool(self.undo_records) and not self.busy)
+        collecting = self.png_save.currentIndex() == 1
+        location = self.png_directory or "저장 폴더를 선택하세요."
+        self.output_path_label.set_text(location)
+        self.output_path_label.setToolTip(self.png_directory or "")
+        self.output_path_label.setAccessibleName(f"취합 저장 위치 · {location}")
+        self.output_path_label.setVisible(collecting)
         self.png_scope.setText(f"설정 편집 · 선택 {len(self.lists[0].selectedItems())}개")
         pivot = self.ase_operation.currentIndex() == 0
         active = self.ase_options.get(path) if self.mode == 1 else None
@@ -827,8 +879,11 @@ class PivotWorkspace(QMainWindow):
                 pass
         self.analysis_button.setVisible(self.mode == 1 and pivot)
         self.analysis_button.setEnabled(ready and pivot)
+        self.analysis_button.setText("현재 파일 분석")
+        self.analysis_button.setToolTip("현재 파일을 읽기 전용으로 정밀 분석")
         self.batch.setVisible(self.mode == 1 and pivot)
-        self.batch.setText(f"일괄 피봇 복사본 · {count}개")
+        self.batch.setText(f"일괄 사전 점검 · 체크 {count}개")
+        self.batch.setToolTip("체크 파일을 점검한 뒤 실제 실행 대상을 확정")
         self.batch.setEnabled(bool(self.mode == 1 and valid and count and not self.busy))
         if self.mode == 0:
             verb = "백업 후 덮어쓰기" if self.png_save.currentIndex() == 2 else "체크 파일 저장"
@@ -836,7 +891,7 @@ class PivotWorkspace(QMainWindow):
             self.action.setEnabled(not self.busy and bool(count) and
                                    (self.png_save.currentIndex() != 1 or self.png_directory is not None))
         elif pivot:
-            self.action.setText("선택 파일 피봇 복사본")
+            self.action.setText("현재 파일 피봇 복사본")
             self.action.setEnabled(ready)
         else:
             verb = "백업 후 레이어 이동" if active and active.move_save == "overwrite" else "체크 파일 레이어 이동"
@@ -1301,8 +1356,9 @@ class PivotWorkspace(QMainWindow):
             return
         paths = self.checked_paths()
         mode = self.png_save.currentIndex()
+        scope = self.checked_scope(len(paths), len(self.checked_paths(hidden_only=True)))
         if mode == 2 and QMessageBox.question(self, "원본 덮어쓰기",
-                f"PNG {len(paths)}개 원본을 백업한 뒤 덮어쓸까요?") != QMessageBox.StandardButton.Yes:
+                f"PNG {scope}\n이 원본을 백업한 뒤 덮어쓸까요?") != QMessageBox.StandardButton.Yes:
             event("qt.png.batch", "cancelled")
             return
         items = [(path, deepcopy(self.png_documents[path])) for path in paths]
@@ -1389,12 +1445,13 @@ class PivotWorkspace(QMainWindow):
             paths = self.checked_paths()
             if not paths:
                 return
+            scope = self.checked_scope(len(paths), len(self.checked_paths(hidden_only=True)))
             if state.move_save == "overwrite" and QMessageBox.question(self, "원본 덮어쓰기",
-                    f"Aseprite {len(paths)}개 원본을 백업한 뒤 덮어쓸까요?") != QMessageBox.StandardButton.Yes:
+                    f"Aseprite {scope}\n이 원본을 백업한 뒤 덮어쓸까요?") != QMessageBox.StandardButton.Yes:
                 event("qt.ase.move", "cancelled")
                 return
             if QMessageBox.question(self, "레이어 이동 범위",
-                    f"활성 파일의 이동 옵션·레이어·프레임 범위를 체크 파일 {len(paths)}개에 적용할까요?") != QMessageBox.StandardButton.Yes:
+                    f"{scope}\n현재 파일의 이동 옵션·레이어·프레임 범위를 적용할까요?") != QMessageBox.StandardButton.Yes:
                 return
             suffix = suffix_pattern(state.move_suffix, "_move", state.move_x, state.move_y)
             self.start_action("레이어 이동 중…",
@@ -1473,6 +1530,7 @@ class PivotWorkspace(QMainWindow):
         paths = self.checked_paths()
         if not paths:
             return
+        scope = self.checked_scope(len(paths), len(self.checked_paths(hidden_only=True)))
         engine = AsepriteEngine(self.host)
         entries = [(path, self.metadata.get(path), deepcopy(self.ase_options.get(path))) for path in paths]
         fallback = deepcopy(self.ase_options.get(self.current_path())) or initial_ase_options({"layers": []})
@@ -1483,7 +1541,8 @@ class PivotWorkspace(QMainWindow):
             valid = [p for p in plans if not p[4]]
             dialog = QMessageBox(self)
             dialog.setWindowTitle("배치 사전 점검")
-            dialog.setText(f"설정 완료 {len(ready)}개 · 기본값 포함 가능 {len(valid) - len(ready)}개 "
+            dialog.setText(f"사전 점검 대상 · {scope}\n"
+                           f"설정 완료 {len(ready)}개 · 기본값 포함 가능 {len(valid) - len(ready)}개 "
                            f"· 오류 {len(plans) - len(valid)}개")
             dialog.setDetailedText("\n".join(
                 f"{Path(p[0]).name} · {p[4] or '; '.join(p[3]) or '설정 완료'}" +
@@ -1509,7 +1568,7 @@ class PivotWorkspace(QMainWindow):
                 return [(path, engine.run_aseprite_pivot_apply_copy(path, *args, **opts))
                         for path, args, opts, _, _ in items]
 
-            self.start_action("일괄 피봇 복사본 생성 중…", work,
+            self.start_action(f"일괄 피봇 복사본 · 확정 {len(items)}개 처리 중…", work,
                               lambda results: self.finish_ase_results(results, epoch, "일괄 피봇 복사본",
                                                                      excluded=len(denied)))
 
