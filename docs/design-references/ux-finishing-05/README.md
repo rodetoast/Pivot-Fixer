@@ -7,6 +7,7 @@
 - [sidebar-results.svg](sidebar-results.svg): 구획, 저장 예정 이름, 성공/안전 차단 정보.
 - [compact-preview-focus.svg](compact-preview-focus.svg): 좁은 화면의 명시적인 미리보기 집중 모드(복원 가능).
 - [auxiliary-dialogs.svg](auxiliary-dialogs.svg): 환경 설정, 분석, 일괄 점검, 파일 이력, 시각 도움말.
+- [state-details.svg](state-details.svg): STL V2 보강 시안. 연결 확인/미저장/저장 실패/저장 완료의 버튼 위계, 좁은 창의 안전 차단·부분 성공 요약, 미리보기 상태 문구를 예시로 제시한다. 기존 승인 명세의 범위와 기존 SVG를 유지하며 실제 UI 구현/검증 결과나 추가 기능 승인이 아니다.
 - [기존 도움말/분석/설정 자료](../../ui-reviews/pivot-ux-02-followup/README.md), [UX02 디자인](../pivot-ux-02/README.md).
 모든 SVG를 실제 렌더링하여 확인하고 구현 캡처와 비교한다. 합성 수치/파일명/색상 상태를 하드코딩하지 않는다. Qt 실제 글꼴·테마·창 크기에 맞춰 조정. Southpaw 공통 디자인/기존 Pretendard·다크/라이트 유지. 개인용 하늘색 시그니처 도입 금지. 예시의 픽셀 아트는 설명용이며 제품에 포함할 리소스 아님.
 

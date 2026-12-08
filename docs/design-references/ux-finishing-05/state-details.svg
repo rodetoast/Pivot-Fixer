@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="930" viewBox="0 0 1200 930" role="img" aria-label="Pivot Fixer UX05 supplemental state details">
+<defs><style>
+text{font-family:'Pretendard Variable',Pretendard,'Noto Sans CJK KR','Malgun Gothic',sans-serif;font-size:15px;fill:#F5F3FF} .title{font-size:22px;font-weight:700}.section{font-size:17px;font-weight:700}.small{font-size:13px;fill:#B7B9CB}.muted{fill:#B7B9CB}.ok{fill:#8ED4B4}.warn{fill:#FFD29B}.err{fill:#FFB4B4}.panel{fill:#202432;stroke:#393E51;stroke-width:1}.surface{fill:#191C2A;stroke:#393E51}.main{fill:#7146BD}.secondary{fill:#202432;stroke:#50566E}.disabled{fill:#1B1E2B;stroke:#393E51}.dim{fill:#9296AC}.line{stroke:#393E51;stroke-width:1}.center{text-anchor:middle}
+</style></defs>
+<rect width="1200" height="930" fill="#151822"/>
+<text class="title" x="24" y="34">Pivot Fixer · UX05 상태 표현 보강</text>
+<text class="small" x="24" y="56">GPT 설계 참고 · 합성 예시 · 기존 승인 시안의 상태별 보강이며 실제 구현 화면이 아님</text>
+<text class="section" x="24" y="90">01  Aseprite 최초 연결 — 실행 확인과 저장 완료를 분리</text>
+<g transform="translate(24 104)">
+<rect class="panel" width="568" height="146" rx="7"/><text class="section" x="14" y="27">1 / 2 · 연결 확인</text><text class="warn" x="554" y="27" text-anchor="end">실행 미확인</text><text x="14" y="53">Aseprite · 실행 파일 경로 발견</text><text class="small" x="14" y="75">아직 CLI 실행을 확인하지 않았습니다.</text><path class="line" d="M14 91H554"/><rect class="secondary" x="14" y="104" width="126" height="30" rx="5"/><text class="center" x="77" y="124">나중에 설정</text><rect class="main" x="402" y="104" width="152" height="30" rx="5"/><text class="center" x="478" y="124">연결 테스트</text>
+</g>
+<g transform="translate(608 104)">
+<rect class="panel" width="568" height="146" rx="7"/><text class="section" x="14" y="27">2 / 2 · 연결 설정 저장</text><text class="warn" x="554" y="27" text-anchor="end">저장 필요</text><text class="ok" x="14" y="53">CLI 실행 확인 완료 · 버전 확인</text><text class="small" x="14" y="75">아직 설정에 저장하지 않았습니다.</text><path class="line" d="M14 91H554"/><rect class="secondary" x="14" y="104" width="126" height="30" rx="5"/><text class="center" x="77" y="124">나중에 설정</text><rect class="main" x="402" y="104" width="152" height="30" rx="5"/><text class="center" x="478" y="124">연결 설정 저장</text>
+</g>
+<g transform="translate(24 262)">
+<rect class="panel" width="568" height="146" rx="7"/><text class="section" x="14" y="27">2 / 2 · 연결 설정 저장</text><text class="err" x="554" y="27" text-anchor="end">저장 실패</text><text x="14" y="53">설정에 저장하지 못했습니다.</text><text class="small" x="14" y="75">기존 설정은 유지됩니다. 다시 저장하거나 연기하세요.</text><path class="line" d="M14 91H554"/><rect class="secondary" x="14" y="104" width="126" height="30" rx="5"/><text class="center" x="77" y="124">나중에 설정</text><rect class="main" x="402" y="104" width="152" height="30" rx="5"/><text class="center" x="478" y="124">연결 설정 저장</text>
+</g>
+<g transform="translate(608 262)">
+<rect class="panel" width="568" height="146" rx="7"/><text class="section" x="14" y="27">설정 완료 · 2 / 2</text><text class="ok" x="554" y="27" text-anchor="end">연결 및 저장 완료</text><text x="14" y="53">Aseprite 문서 보정 기능을 사용할 수 있습니다.</text><text class="small" x="14" y="75">실제 저장 성공 후에만 작업 시작을 강조합니다.</text><path class="line" d="M14 91H554"/><rect class="main" x="402" y="104" width="152" height="30" rx="5"/><text class="center" x="478" y="124">작업 시작</text>
+</g>
+<text class="small" x="24" y="430">기존 host-setup.svg의 제품 카드, 실제 아이콘·버전·경로 및 보조 버튼은 유지. 테스트 중/실패 및 경로 변경은 기존 검증 조건에 연결.</text>
+<text class="section" x="24" y="468">02  좁은 창 — 핵심 결과는 상세 팝업 밖에서도 읽을 수 있게</text>
+<g transform="translate(24 482)"><rect class="surface" width="842" height="62" rx="5"/><rect width="4" height="60" x="1" y="1" rx="2" fill="#FFD29B"/><text class="warn" x="14" y="23">잘림 위험으로 저장 차단 · Scout.aseprite</text><text class="small" x="14" y="44">이미지가 캔버스 밖으로 벗어납니다. · 저장 0 / 안전 차단 1</text><rect class="secondary" x="700" y="16" width="128" height="30" rx="5"/><text class="center" x="764" y="36">상세 결과</text></g>
+<g transform="translate(24 554)"><rect class="surface" width="842" height="62" rx="5"/><rect width="4" height="60" x="1" y="1" rx="2" fill="#FFD29B"/><text class="warn" x="14" y="23">일부 파일만 저장 · 저장 2 / 안전 차단 1 / 실행 오류 1</text><text class="small" x="14" y="44">파일별 사유와 실제 저장 경로는 상세 결과에서 확인</text><rect class="secondary" x="700" y="16" width="128" height="30" rx="5"/><text class="center" x="764" y="36">상세 결과</text></g>
+<g transform="translate(884 482)"><text class="muted" x="0" y="18">842 논리 px 예시</text><text class="small" x="0" y="42">핵심 원인은 말줄임 금지.</text><text class="small" x="0" y="64">좁아지면 필요한 만큼 줄바꿈.</text><text class="small" x="0" y="86">긴 파일명·전체 프레임은 상세.</text><text class="small" x="0" y="108">수치는 실제 결과에서 계산.</text></g>
+<text class="section" x="24" y="657">03  미리보기 — 이미지 출처와 처리 범위를 제목·보조 문구로 구분</text>
+<g transform="translate(24 672)"><rect class="panel" width="568" height="82" rx="6"/><text class="section" x="14" y="25">빠른 보정 예상</text><text class="small" x="14" y="48">보기 레이어 합성 기준 · 실제 저장 결과 아님</text><text class="small" x="554" y="69" text-anchor="end">320 × 320 px · F12 / 96</text></g>
+<g transform="translate(608 672)"><rect class="panel" width="568" height="82" rx="6"/><text class="section" x="14" y="25">정밀 분석 기반 예상</text><text class="small" x="14" y="48">정밀 이동량 적용 · 보기 레이어 합성 · 저장 결과 아님</text><text class="small" x="554" y="69" text-anchor="end">320 × 320 px · F12 / 96</text></g>
+<g transform="translate(24 766)"><rect class="panel" width="568" height="82" rx="6"/><text class="section" x="14" y="25">저장된 결과</text><text class="ok" x="14" y="48">실제 저장 파일을 다시 읽어 표시</text><text class="small" x="554" y="69" text-anchor="end">320 × 320 px · F12 / 96</text></g>
+<g transform="translate(608 766)"><rect class="panel" width="568" height="82" rx="6"/><text class="section" x="14" y="25">보정 예상 · 범위 밖</text><text class="small" x="14" y="48">현재 프레임은 보정 대상 아님 · 정상 상태</text><text class="small" x="554" y="69" text-anchor="end">320 × 320 px · F12 / 96</text></g>
+<text class="small" x="24" y="875">실제 저장본 재읽기 오류는 성공 상태로 표시하지 않음. 재생·수동 탐색·집중 보기에서 동일한 의미를 사용.</text>
+<text class="small" x="24" y="898">기존 일반/좁은 작업 공간, 스플리터, 가시 행, 이미지 배율 및 기존 설정 유지. 예시를 고정 높이나 실제 값으로 사용하지 않음.</text>
+</svg>
