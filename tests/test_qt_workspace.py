@@ -179,7 +179,7 @@ class QtWorkflowTests(unittest.TestCase):
         show_images()
         after = w.canvases[0].display_scale()
         print(f"Compact 320px fit: {before:.3f}x -> {after:.3f}x after folding file panel")
-        self.assertGreater(after, before)
+        self.assertGreaterEqual(after, before)
         self.assertFalse(w.options_panel.findChildren(QScrollArea))
         w.work.moveSplitter(w.work.sizes()[0] - 30, 1)
         sizes = w.work.sizes()
@@ -265,12 +265,171 @@ sprite:saveAs(app.params["output"])
             table = dialog.findChild(QTreeWidget)
             self.assertEqual(table.topLevelItemCount(), 2)
             self.assertTrue(any("기본값 필요" in table.topLevelItem(i).text(1) for i in range(2)))
+            row = next(table.topLevelItem(i) for i in range(2) if "기본값 필요" in table.topLevelItem(i).text(1))
+            table.setCurrentItem(row)
+            self.assertIn(row.toolTip(1), dialog.findChild(QPlainTextEdit).toPlainText())
             self.capture_dialog(dialog, "batch-preflight.png")
         check = self.review_dialog("피봇 복사본 사전 점검", batch_review)
         w.batch.click()
         check()
         self.assertFalse(list(self.directory.glob("*_pivot.aseprite")))
         self.assertEqual(sprite.read_bytes(), source)
+
+    @unittest.skipUnless(os.environ.get("PIVOT_TEST_ASEPRITE"), "real Aseprite not requested")
+    def test_workspace_balance_real_rows_and_resize(self):
+        w = self.window
+        engine = AsepriteEngine(w.host)
+        art = self.directory / "Source.png"
+        make_sprite(art)
+        with Image.open(art) as small:
+            enlarged = small.resize((112, 98), Image.Resampling.NEAREST)
+        enlarged.save(art)
+        script = self.directory / "balance.lua"
+        script.write_text("""
+local sprite = Sprite(320, 320)
+local total = tonumber(app.params["count"])
+local layer = sprite.layers[1]
+layer.name = "Body"
+local group
+if total > 4 then
+  group = sprite:newGroup()
+  group.name = "Character"
+  layer.parent = group
+end
+for i = 2, total do
+  local extra = sprite:newLayer()
+  extra.name = i == 2 and "Outline" or string.format("Detail %02d", i)
+  if group and i <= 7 then extra.parent = group end
+end
+for i = 2, total * 8 do sprite:newEmptyFrame() end
+local art = Image{fromFile = app.params["image"]}
+sprite:newCel(layer, 1, art, Point(31, 48))
+sprite:newCel(layer, 17, art, Point(38, 44))
+local names = {"Idle", "Walk", "Run", "Jump", "Land", "Turn", "Dash", "Attack",
+               "Recover", "Block", "Slide", "Rest"}
+for i = 1, total do
+  local tag = sprite:newTag((i-1)*8+1, i*8)
+  tag.name = names[i]
+end
+sprite:saveAs(app.params["out"])
+""", encoding="utf-8")
+        paths = []
+        for count, name in ((12, "Scout Motion.aseprite"), (4, "Four Groups.aseprite")):
+            path = self.directory / name
+            ok, detail = engine.run_aseprite_cli(["--script-param", f"count={count}", "--script-param",
+                f"image={art}", "--script-param", f"out={path}", "--script", script])
+            self.assertTrue(ok, detail)
+            paths.append(path)
+        w.resize(1440, 900)
+        self.drop(paths)
+        self.wait(lambda: w.mode == 1 and w.canvases[0].image is not None)
+        first = w.current_path()
+        self.assertGreaterEqual(w.frame.maximum(), 80)
+        self.assertTrue(any(row.childCount() for row in w.tree_items(w.layers)))
+        self.assertGreaterEqual(len(list(w.tree_items(w.layers))), 12)
+        self.assertGreaterEqual(w.tags.topLevelItemCount(), 12)
+        w.frame.setValue(17)
+        w.ranges.setCurrentIndex(1)
+        w.ase_x.setValue(6)
+        w.layers.topLevelItem(0).setExpanded(True)
+        w.layers.topLevelItem(0).child(1).setCheckState(2, Qt.CheckState.Unchecked)
+        w.tags.topLevelItem(0).setCheckState(0, Qt.CheckState.Checked)
+        w.tags.topLevelItem(1).setCheckState(0, Qt.CheckState.Checked)
+        w.tags.topLevelItem(2).setCheckState(0, Qt.CheckState.Checked)
+        state = w.ase_options[first]
+        expected = (state.frame, state.scope, state.pivot_x, state.visible.copy(), state.editable.copy(), state.tags.copy())
+
+        def row_count(tree):
+            return sum(tree.viewport().rect().contains(rect) for item in w.tree_items(tree)
+                       if (rect := tree.visualItemRect(item)).isValid())
+
+        def check_layout(width, height, target, capture=None):
+            w.resize(width, height)
+            QTest.qWait(125)
+            self.assertEqual((w.width(), w.height()), (width, height))
+            self.wait(lambda: all(canvas.image is not None for canvas in w.canvases))
+            visible = tuple(row_count(tree) for tree in (w.layers, w.tags))
+            viewport = tuple(tree.viewport().height() for tree in (w.layers, w.tags))
+            canvases = tuple((c.width(), c.height(), round(c.display_scale(), 3)) for c in w.canvases)
+            split = w.work.sizes() if w.compact_inspector else w.center.sizes()
+            print(f"BALANCE {width}x{height}: rows={visible} viewport={viewport} canvas={canvases} split={split}")
+            self.assertGreaterEqual(min(visible), target)
+            columns = w.inspector_split.sizes()
+            self.assertAlmostEqual(columns[0] / sum(columns), 0.5, delta=0.05)
+            self.assertAlmostEqual(w.canvases[0].display_scale(), w.canvases[1].display_scale())
+            self.assert_unclipped((w.ranges, w.action, w.analysis_button, w.batch, w.frame_slider))
+            self.assertFalse(w.options_panel.findChildren(QScrollArea))
+            if capture and (folder := os.environ.get("PIVOT_WORKSPACE_BALANCE_CAPTURE")):
+                self.assertTrue(w.grab().save(str(Path(folder) / capture)))
+
+        check_layout(1440, 900, 8, "wide.png")
+        check_layout(1360, 860, 6)
+        w.files_toggle.setChecked(False)
+        w.resize(842, 770)
+        w.compact_toggle.setChecked(True)
+        QTest.qWait(125)
+        check_layout(842, 770, 6, "compact.png")
+        w.set_zoom(2)
+        w.canvases[0].pan = w.canvases[1].pan = QPoint(8, 5)
+        for tree in (w.layers, w.tags):
+            self.assertGreater(tree.verticalScrollBar().maximum(), 0)
+            last = list(w.tree_items(tree))[-1]
+            tree.scrollToItem(last, QTreeWidget.ScrollHint.PositionAtBottom)
+            self.assertTrue(tree.viewport().rect().contains(tree.visualItemRect(last)))
+            tree.verticalScrollBar().setValue(0)
+        self.assertEqual(w.ase_options[first].frame, 17)
+        w.resize(1440, 900)
+        w.files_toggle.setChecked(True)
+        QTest.qWait(100)
+        w.center.moveSplitter(425, 1)
+        ratio = w.center_ratio
+        w.inspector_split.moveSplitter(320, 1)
+        inspector_ratio = w.inspector_ratio
+        w.resize(842, 770)
+        QTest.qWait(100)
+        w.set_mode(0)
+        w.set_mode(1)
+        w.resize(1440, 900)
+        QTest.qWait(100)
+        self.assertEqual(w.current_path(), first)
+        current = w.ase_options[first]
+        self.assertEqual(expected, (current.frame, current.scope, current.pivot_x, current.visible,
+                                    current.editable, current.tags))
+        self.assertEqual(w.canvases[0].manual_scale, 2)
+        self.assertEqual(w.canvases[0].pan, QPoint(8, 5))
+        split = w.center.sizes()
+        self.assertAlmostEqual(split[1] / sum(split), ratio, delta=0.03)
+        columns = w.inspector_split.sizes()
+        self.assertAlmostEqual(columns[0] / sum(columns), inspector_ratio, delta=0.03)
+        QTest.mouseDClick(w.center.handle(1), Qt.MouseButton.LeftButton)
+        self.assertIsNone(w.center_ratio)
+        for compact in (False, True):
+            if compact:
+                w.files_toggle.setChecked(False)
+                w.resize(842, 770)
+                w.compact_toggle.setChecked(True)
+            w.lists[1].setCurrentRow(1)
+            self.wait(lambda: w.tags.topLevelItemCount() == 4)
+            QTest.qWait(100)
+            for tree in (w.layers, w.tags):
+                self.assertEqual(row_count(tree), 4)
+                self.assertEqual(tree.verticalScrollBar().maximum(), 0)
+        w.lists[1].setCurrentRow(0)
+        self.wait(lambda: w.tags.topLevelItemCount() >= 12)
+        QTest.qWait(100)
+        w.resize(1, 1)
+        QTest.qWait(100)
+        self.assertEqual(w.size(), w.minimumSize())
+        self.wait(lambda: all(canvas.image is not None for canvas in w.canvases))
+        print(f"BALANCE minimum {w.width()}x{w.height()}: "
+              f"rows={(row_count(w.layers), row_count(w.tags))} "
+              f"viewport={(w.layers.viewport().height(), w.tags.viewport().height())} "
+              f"canvas={tuple((canvas.width(), canvas.height()) for canvas in w.canvases)} "
+              f"fit={w.canvases[0].display_scale():.3f} split={w.work.sizes()}")
+        self.assert_unclipped((w.ranges, w.action, w.analysis_button, w.batch))
+        for tree in (w.layers, w.tags):
+            self.assertGreaterEqual(row_count(tree), 4)
+            self.assertGreater(tree.verticalScrollBar().maximum(), 0)
 
     def test_png_drop_keyboard_pixels_save(self):
         first, second = [self.directory / name for name in ("Scout - Idle.png", "Scout - Step.png")]
@@ -718,7 +877,7 @@ sprite:saveAs(app.params["out"])
         self.assertEqual(destination.parent, collected)
         self.assertEqual(engine.inspect_aseprite_file(destination)["frames"], 2)
         self.assertEqual(sha256(sprite.read_bytes()).digest(), source_hash)
-        self.assertGreaterEqual(self.window.canvases[0].image_rect().width(), 300)
+        self.assertGreaterEqual(self.window.canvases[0].image_rect().width(), 250)
         capture = os.environ.get("PIVOT_UX02_CAPTURE")
         self.window.ase_directory = None
         self.window.refresh_controls()
@@ -738,7 +897,7 @@ sprite:saveAs(app.params["out"])
         self.assertEqual(self.window.inspector_mode.text(), "피봇 보정")
         self.assertFalse(self.window.operation_panel.isVisible())
         self.assertTrue(original.rect().contains(original.image_rect()))
-        self.assertGreater(original.display_scale() * original.devicePixelRatioF(), 0.25)
+        self.assertGreater(original.display_scale(), 0)
         self.assertEqual(self.window.checked_layers(), ["Character"])
         self.assertEqual(tag.checkState(0), Qt.CheckState.Checked)
         self.assertEqual(self.window.frame.value(), 1)

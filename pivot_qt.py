@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QPushButton, QSizePolicy, QSpinBox, QSplitter, QStackedWidget,
     QToolButton, QVBoxLayout, QWidget, QAbstractItemView, QHeaderView, QInputDialog,
     QLineEdit, QMessageBox, QTreeWidget, QTreeWidgetItem, QSlider, QBoxLayout, QTabWidget,
-    QRadioButton,
+    QRadioButton, QStyledItemDelegate,
 )
 
 from pivot_aseprite import AsepriteEngine
@@ -116,6 +116,12 @@ class NoWheelSpin(QSpinBox):
 class NoWheelCombo(QComboBox):
     def wheelEvent(self, event):
         event.ignore()
+
+class InspectorRows(QStyledItemDelegate):
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        size.setHeight(max(24, size.height()))
+        return size
 
 
 class OptionPages(QStackedWidget):
@@ -298,6 +304,9 @@ class PivotWorkspace(QMainWindow):
         self.dark_theme = True
         self.split_sizes = {}
         self.compact_split_sizes = {}
+        self.mode_views = {}
+        self.center_ratio = None
+        self.inspector_ratio = None
         self.compact_inspector = False
         self.metadata = {}
         self.ase_options = {}
@@ -347,7 +356,11 @@ class PivotWorkspace(QMainWindow):
             button.setChecked(i == 0)
             top.addWidget(button)
         self.mode_buttons.idClicked.connect(self.set_mode)
-        top.addStretch()
+        self.folded_scope = ElidedLabel()
+        self.folded_scope.setTextFormat(Qt.TextFormat.PlainText)
+        self.folded_scope.setProperty("role", "muted")
+        self.folded_scope.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        top.addWidget(self.folded_scope, 1)
         self.edit_back = self.tool("편집 실행 취소", "undo", lambda: self.apply_edit())
         self.edit_forward = self.tool("편집 다시 실행", "redo", lambda: self.apply_edit(True))
         top.addWidget(self.edit_back)
@@ -430,6 +443,8 @@ class PivotWorkspace(QMainWindow):
         shell.setStretchFactor(1, 1)
         preview, previews = panel()
         self.preview_panel = preview
+        previews.setContentsMargins(10, 9, 10, 9)
+        previews.setSpacing(6)
         preview_bar = QHBoxLayout()
         preview_bar.addWidget(label("미리보기", "heading"))
         preview_bar.addStretch()
@@ -449,11 +464,15 @@ class PivotWorkspace(QMainWindow):
             button.setChecked(i == 0)
             zoom_bar.addWidget(button)
         zoom_bar.addStretch()
+        zoom_bar.addWidget(label("Ctrl+휠 · 드래그 이동", "muted"))
         self.zoom_buttons.idClicked.connect(self.set_zoom)
-        self.preview_toolbar = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self.preview_tools = QWidget()
+        self.preview_tools.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.preview_toolbar = QBoxLayout(QBoxLayout.Direction.TopToBottom, self.preview_tools)
+        self.preview_toolbar.setContentsMargins(0, 0, 0, 0)
         self.preview_toolbar.addLayout(preview_bar)
         self.preview_toolbar.addLayout(zoom_bar)
-        previews.addLayout(self.preview_toolbar)
+        previews.addWidget(self.preview_tools)
         self.canvases = [PixelCanvas(), PixelCanvas()]
         self.canvases[0].peer = self.canvases[1]
         self.canvases[1].peer = self.canvases[0]
@@ -467,7 +486,7 @@ class PivotWorkspace(QMainWindow):
             column.addWidget(canvas, 1)
             comparison.addLayout(column, 1)
         previews.addLayout(comparison, 1)
-        previews.addWidget(label("Ctrl+휠 확대/축소 · 드래그 이동", "muted"))
+        self.preview_panel.setToolTip("Ctrl+휠 확대/축소 · 드래그 이동")
         self.preview_text = label("선택된 파일 없음", "muted")
         self.preview_text.setWordWrap(True)
         previews.addWidget(self.preview_text)
@@ -476,8 +495,6 @@ class PivotWorkspace(QMainWindow):
         self.center.addWidget(preview)
         self.center.addWidget(self.build_inspector())
         previews.addWidget(self.frame_bar)
-        self.center.setStretchFactor(0, 1)
-        self.center.setSizes([500, 150])
         self.center.splitterMoved.connect(lambda *_: self.remember_center_sizes())
         self.work.addWidget(self.center)
 
@@ -528,8 +545,11 @@ class PivotWorkspace(QMainWindow):
         self.secondary_actions = QBoxLayout(QBoxLayout.Direction.TopToBottom)
         self.secondary_actions.addWidget(self.analysis_button)
         self.secondary_actions.addWidget(self.batch)
-        self.options_layout.addLayout(self.secondary_actions)
-        self.options_layout.addWidget(self.action)
+        self.execution_actions = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self.inline_actions = False
+        self.execution_actions.addLayout(self.secondary_actions)
+        self.execution_actions.addWidget(self.action)
+        self.options_layout.addLayout(self.execution_actions)
         self.work.addWidget(options)
         self.work.setSizes([610, 245])
         self.work.setStretchFactor(0, 1)
@@ -558,7 +578,13 @@ class PivotWorkspace(QMainWindow):
             shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
         self.minimum_timer = QTimer(self, singleShot=True, interval=0)
         self.minimum_timer.timeout.connect(self.sync_workspace_minimum)
+        self.layout_timer = QTimer(self, singleShot=True, interval=0)
+        self.layout_timer.timeout.connect(self.balance_workspace)
+        for handle in (self.center.handle(1), self.work.handle(1), self.inspector_split.handle(1)):
+            handle.setToolTip("드래그로 크기 조절 · 두 번 클릭하면 기본 배치")
+            handle.installEventFilter(self)
         root.installEventFilter(self)
+        self.preview_panel.installEventFilter(self)
         QApplication.instance().installEventFilter(self)
         self.set_mode(0)
         self.set_theme(self.preferences.get("dark", True))
@@ -656,19 +682,25 @@ class PivotWorkspace(QMainWindow):
         self.inspector = QWidget()
         layout = QHBoxLayout(self.inspector)
         layout.setContentsMargins(0, 0, 0, 0)
-        split = QSplitter(Qt.Orientation.Horizontal)
+        split = self.inspector_split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
         layout.addWidget(split)
         left, ll = panel()
         right, rl = panel()
+        self.inspector_counts = []
         for layout_, title in ((ll, "레이어"), (rl, "태그 · 프레임")):
-            layout_.addWidget(label(title, "heading"))
+            heading = QHBoxLayout()
+            heading.addWidget(label(title, "heading"))
+            heading.addStretch()
+            count = label("", "muted")
+            heading.addWidget(count)
+            self.inspector_counts.append(count)
+            layout_.addLayout(heading)
         self.layers = QTreeWidget()
         self.layers.setHeaderLabels(["레이어", "보기", "보정"])
         self.layers.headerItem().setToolTip(1, "미리보기 화면에 표시할 레이어")
         self.layers.headerItem().setToolTip(2, "실제로 위치 이동 또는 피봇 보정할 레이어")
         self.layers.setUniformRowHeights(True)
-        self.layers.setMinimumHeight(44)
         self.layers.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.layers.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.layers.header().setStretchLastSection(False)
@@ -680,7 +712,6 @@ class PivotWorkspace(QMainWindow):
         self.tags = QTreeWidget()
         self.tags.setHeaderLabels(["태그", "프레임"])
         self.tags.setUniformRowHeights(True)
-        self.tags.setMinimumHeight(44)
         self.tags.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.tags.header().setStretchLastSection(False)
         self.tags.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -690,6 +721,10 @@ class PivotWorkspace(QMainWindow):
         self.tags.currentItemChanged.connect(self.tag_selected)
         self.inspector_filters = {}
         for box, tree, title in ((ll, self.layers, "레이어 찾기"), (rl, self.tags, "태그 찾기")):
+            tree.setItemDelegate(InspectorRows(tree))
+            tree.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerItem)
+            box.setContentsMargins(9, 8, 9, 8)
+            box.setSpacing(5)
             field = QLineEdit(placeholderText=title)
             self.inspector_filters[tree] = field
             field.setAccessibleName(title)
@@ -724,7 +759,8 @@ class PivotWorkspace(QMainWindow):
         rl.addWidget(self.ranges)
         split.addWidget(left)
         split.addWidget(right)
-        split.setSizes([300, 220])
+        split.setSizes([1, 1])
+        split.splitterMoved.connect(self.remember_inspector_sizes)
         return self.inspector
 
     def build_ase_options(self):
@@ -800,8 +836,25 @@ class PivotWorkspace(QMainWindow):
         self.arrange_workspace()
 
     def eventFilter(self, watched, event):
+        if watched is self.preview_panel and event.type() == QEvent.Type.Resize:
+            self.arrange_preview_toolbar()
         if watched is self.centralWidget() and event.type() == QEvent.Type.LayoutRequest:
             self.minimum_timer.start()
+        if event.type() == QEvent.Type.MouseButtonDblClick:
+            if watched is self.center.handle(1) or (watched is self.work.handle(1) and self.compact_inspector):
+                if watched is self.center.handle(1):
+                    self.center_ratio = None
+                else:
+                    self.compact_split_sizes.pop(self.options_stack.currentWidget(), None)
+                self.balance_workspace()
+                return True
+            if watched is self.inspector_split.handle(1):
+                self.inspector_ratio = None
+                self.inspector_split.setSizes([1, 1])
+                return True
+            if watched is self.work.handle(1):
+                self.work.setSizes([610, 245])
+                return True
         if event.type() == QEvent.Type.Show and isinstance(watched, (QMainWindow, QDialog)):
             if watched is self or watched.window() in self.findChildren(QDialog):
                 self.apply_native_theme(watched)
@@ -831,6 +884,17 @@ class PivotWorkspace(QMainWindow):
             pass
 
     def sync_workspace_minimum(self):
+        targets = self.compact_inspector and self.options_stack.currentWidget() is self.inspector
+        minimum_rows = 4 if targets else 2
+        for tree in (self.layers, self.tags):
+            minimum = tree.header().sizeHint().height() + minimum_rows * self.row_height(tree) + 2 * tree.frameWidth()
+            if minimum != tree.minimumHeight():
+                tree.setMinimumHeight(minimum)
+        # In the compact target view, yield the equivalent of two rows from the preview's minimum.
+        canvas_minimum = max(70, 124 - 2 * self.row_height(self.tags)) if targets else 124
+        for canvas in self.canvases:
+            if canvas.minimumHeight() != canvas_minimum:
+                canvas.setMinimumHeight(canvas_minimum)
         required = self.minimumSizeHint().expandedTo(QSize(640, 520))
         if self.minimumSize() != required:
             self.setMinimumSize(required)
@@ -866,28 +930,63 @@ class PivotWorkspace(QMainWindow):
         self.arrange_preview_toolbar()
         self.secondary_actions.setDirection(QBoxLayout.Direction.LeftToRight if narrow
                                             else QBoxLayout.Direction.TopToBottom)
+        self.arrange_execution_actions()
         orientation = Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal
         if orientation != self.work.orientation():
             self.split_sizes[self.work.orientation()] = self.work.sizes()
             self.work.setOrientation(orientation)
             self.work.setSizes(self.split_sizes.get(orientation, [430, 240] if narrow else [610, 250]))
-            if narrow:
-                QTimer.singleShot(0, self, self.balance_compact_preview)
         if restore_center:
+            self.center.refresh()
+        self.layout_timer.start()
+
+    @staticmethod
+    def row_height(tree):
+        return max(24, tree.sizeHintForRow(0), tree.fontMetrics().height() + 6)
+
+    def inspector_height(self, rows):
+        heights = []
+        for tree in (self.layers, self.tags):
+            layout = tree.parentWidget().layout()
+            margins = layout.contentsMargins()
+            chrome = margins.top() + margins.bottom() + (layout.count() - 1) * layout.spacing()
+            chrome += sum(layout.itemAt(i).minimumSize().height() for i in range(layout.count())
+                          if layout.itemAt(i).widget() is not tree)
+            chrome += tree.header().sizeHint().height() + 2 * tree.frameWidth()
+            heights.append(chrome + rows * self.row_height(tree) + 4)
+        return max(heights)
+
+    def balance_workspace(self):
+        if self.work.orientation() == Qt.Orientation.Vertical:
+            self.balance_compact_preview()
+        else:
             self.restore_center_sizes()
-            QTimer.singleShot(25, self, self.restore_center_sizes)
+        if self.inspector.isVisible():
+            span = self.inspector_split.width() - self.inspector_split.handleWidth()
+            left = round(span * (self.inspector_ratio or 0.5))
+            if 0 < left < span:
+                self.inspector_split.setSizes([left, span - left])
+
+    def remember_inspector_sizes(self, *_):
+        sizes = self.inspector_split.sizes()
+        if sum(sizes):
+            self.inspector_ratio = sizes[0] / sum(sizes)
 
     def restore_center_sizes(self):
         if not self.compact_inspector and self.mode == 1:
-            left, right = self.split_sizes.get("center", [500, 150])
             total = self.center.height() - self.center.handleWidth()
-            if total > 0 and left + right:
-                top = round(total * left / (left + right))
-                self.center.setSizes([top, total - top])
+            if total > 0:
+                target = round(total * (self.center_ratio or 0.42))
+                if self.center_ratio is None:
+                    rows = 8 if self.height() >= 890 else 6 if self.height() >= 810 else 4
+                    target = max(target, self.inspector_height(rows))
+                self.center.setSizes([max(1, total - target), target])
 
     def remember_center_sizes(self):
         if self.mode == 1 and not self.compact_inspector:
-            self.split_sizes["center"] = self.center.sizes()
+            sizes = self.center.sizes()
+            if sum(sizes):
+                self.center_ratio = sizes[1] / sum(sizes)
 
     def show_compact_page(self, inspector):
         visible = self.compact_inspector and inspector
@@ -902,13 +1001,11 @@ class PivotWorkspace(QMainWindow):
         self.inspector_mode.setVisible(visible)
         self.refresh_inspector_mode()
         self.operation_panel.setVisible(self.mode == 1 and not visible)
-        for canvas in self.canvases:
-            canvas.setMinimumHeight(124)
         page = self.inspector if visible else self.ase_storage if storage else self.options_stack.widget(self.mode)
         if self.options_stack.currentWidget() is not page:
             self.options_stack.setCurrentWidget(page)
-            if self.work.orientation() == Qt.Orientation.Vertical:
-                QTimer.singleShot(0, self, self.balance_compact_preview)
+            self.layout_timer.start()
+        self.arrange_execution_actions()
         self.minimum_timer.start()
 
     def show_compact_storage(self, checked):
@@ -922,9 +1019,15 @@ class PivotWorkspace(QMainWindow):
         if self.work.orientation() == Qt.Orientation.Vertical:
             height = self.options_panel.minimumSizeHint().height()
             available = self.work.height() - self.work.handleWidth()
-            if ratio := self.compact_split_sizes.get(self.options_stack.currentWidget()):
+            page = self.options_stack.currentWidget()
+            if ratio := self.compact_split_sizes.get(page):
                 height = max(height, round(available * ratio))
-            self.work.setSizes([max(1, self.work.height() - height), height])
+            elif page is self.inspector:
+                rows = 6 if self.height() >= 730 else 4
+                height += max(0, self.inspector_height(rows) - self.inspector.minimumSizeHint().height())
+                height = min(height, max(self.options_panel.minimumSizeHint().height(),
+                                         available - self.center.minimumSizeHint().height()))
+            self.work.setSizes([max(1, available - height), height])
 
     def remember_compact_split(self, *_):
         if self.work.orientation() == Qt.Orientation.Vertical:
@@ -933,16 +1036,38 @@ class PivotWorkspace(QMainWindow):
                 self.compact_split_sizes[self.options_stack.currentWidget()] = sizes[1] / sum(sizes)
 
     def arrange_preview_toolbar(self):
-        inline = self.width() < 900 and not self.files_toggle.isChecked()
-        self.preview_toolbar.setDirection(QBoxLayout.Direction.LeftToRight if inline else
-                                          QBoxLayout.Direction.TopToBottom)
+        needed = sum(self.preview_toolbar.itemAt(i).layout().minimumSize().width()
+                     for i in range(self.preview_toolbar.count()))
+        inline = self.preview_panel.width() >= needed + 32
+        direction = QBoxLayout.Direction.LeftToRight if inline else QBoxLayout.Direction.TopToBottom
+        if direction != self.preview_toolbar.direction():
+            self.preview_toolbar.setDirection(direction)
+            self.layout_timer.start()
+
+    def arrange_execution_actions(self):
+        inline = (self.compact_inspector and self.options_stack.currentWidget() is self.inspector
+                  and not self.files_toggle.isChecked())
+        if self.inline_actions == inline:
+            return
+        self.inline_actions = inline
+        if inline:
+            self.secondary_actions.removeWidget(self.batch)
+            self.execution_actions.addWidget(self.batch, 1)
+        else:
+            self.execution_actions.removeWidget(self.batch)
+            self.secondary_actions.addWidget(self.batch)
+        self.execution_actions.setStretch(0, int(inline))
+        self.execution_actions.setStretch(1, int(inline) * 2)
+        self.execution_actions.setDirection(QBoxLayout.Direction.LeftToRight if inline else
+                                            QBoxLayout.Direction.TopToBottom)
 
     def toggle_file_panel(self, visible):
         self.files_panel.setVisible(visible)
         self.arrange_preview_toolbar()
+        self.arrange_execution_actions()
         self.minimum_timer.start()
-        if self.work.orientation() == Qt.Orientation.Vertical:
-            QTimer.singleShot(0, self, self.balance_compact_preview)
+        self.layout_timer.start()
+        self.refresh_file_counts()
 
     def refresh_inspector_mode(self):
         self.inspector_mode.setText(self.ase_operation.currentText())
@@ -993,6 +1118,10 @@ class PivotWorkspace(QMainWindow):
         self.result_button.blockSignals(False)
 
     def set_mode(self, mode):
+        changing = mode != self.mode
+        if changing:
+            canvas = self.canvases[0]
+            self.mode_views[self.mode] = (self.current_path(), canvas.fit, canvas.manual_scale, QPoint(canvas.pan))
         self.file_queries[self.mode] = self.file_search.text()
         self.mode = mode
         self.file_search.setText(self.file_queries[mode])
@@ -1008,6 +1137,12 @@ class PivotWorkspace(QMainWindow):
             self.auto_host = False
             self.detect_host()
         self.selection_changed()
+        if changing and (view := self.mode_views.get(mode)) and view[0] == self.current_path():
+            _, fit, scale, pan = view
+            for canvas in self.canvases:
+                canvas.fit, canvas.manual_scale, canvas.pan = fit, scale, QPoint(pan)
+                canvas.update()
+            self.update_zoom_label()
 
     def current_path(self):
         item = self.lists[self.mode].currentItem()
@@ -1047,6 +1182,10 @@ class PivotWorkspace(QMainWindow):
         checked = self.checked_paths()
         hidden = len(self.checked_paths(hidden_only=True))
         self.file_count.setText(f"전체 {widget.count()} · 선택 {len(widget.selectedItems())} · 체크 {len(checked)}")
+        current = widget.currentItem()
+        summary = f"{current.text() if current else '현재 파일 없음'} · 체크 {len(checked)}개"
+        self.folded_scope.set_text(summary if not self.files_toggle.isChecked() else "")
+        self.folded_scope.setToolTip(summary if not self.files_toggle.isChecked() else "")
         searching = bool(self.file_search.text().strip())
         self.filter_count.setVisible(searching)
         if searching:
@@ -1094,6 +1233,11 @@ class PivotWorkspace(QMainWindow):
         self.png_scope.setText(f"설정 편집 · 선택 {len(self.lists[0].selectedItems())}개")
         pivot = self.ase_operation.currentIndex() == 0
         active = self.ase_options.get(path) if self.mode == 1 else None
+        metadata = self.metadata.get(path) if active else None
+        self.inspector_counts[0].setText(
+            f"{len(metadata['layers'])}개 · 보정 {len(active.editable)}" if metadata else "")
+        self.inspector_counts[1].setText(
+            f"{len(metadata['tags'])}개 · 체크 {len(active.tags)}" if metadata else "")
         overwrite = bool(active and not pivot and active.move_save == "overwrite")
         self.ase_output.setEnabled(not overwrite and not self.busy)
         self.ase_original.setEnabled(not overwrite and not self.busy)
@@ -1973,6 +2117,14 @@ class PivotWorkspace(QMainWindow):
                 item.setToolTip(0, path)
                 item.setToolTip(1, state_label)
             layout.addWidget(table, 1)
+            reason = QPlainTextEdit(readOnly=True)
+            reason.setAccessibleName("선택 파일의 사전 점검 상세")
+            reason.setMaximumHeight(reason.fontMetrics().lineSpacing() * 4 + 12)
+            reason.setPlaceholderText("파일을 선택하면 기본값과 제외 사유를 모두 표시합니다.")
+            layout.addWidget(reason)
+            table.currentItemChanged.connect(lambda item, _: reason.setPlainText(
+                f"{item.text(0)}\n{item.toolTip(1)}" if item else ""))
+            table.setCurrentItem(table.topLevelItem(0))
             safe = QRadioButton(f"설정 완료 파일만 ({len(ready)}개)")
             include = QRadioButton(f"기본값 필요 파일도 포함 ({len(valid)}개)")
             layout.addWidget(safe)
