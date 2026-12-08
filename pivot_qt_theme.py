@@ -20,6 +20,7 @@ QFrame[panel="true"], QListWidget, QTreeWidget, QPlainTextEdit { background: #20
 QFrame[panel="true"] QListWidget, QFrame[panel="true"] QTreeWidget { border: 0; border-radius: 0; }
 QWidget[compactInspector="true"] QFrame[panel="true"] { border: 0; }
 QLabel[role="section"] { color: #B7B9CB; font-weight: 650; border-bottom: 1px solid #393E51; padding: 5px 0; }
+QLabel[role="optionSection"] { font-weight: 650; border-top: 1px solid #393E51; padding: 5px 0; }
 QLabel[role="coordinate"] { color: #7CBCE8; }
 QHeaderView::section { background: #202432; border: 0; border-bottom: 1px solid #393E51; padding: 3px 5px; }
 QLabel[role="heading"] { font-size: 16px; font-weight: 650; }

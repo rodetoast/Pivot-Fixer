@@ -639,11 +639,11 @@ class PivotWorkspace(QMainWindow):
         self.secondary_actions.addWidget(self.analysis_button)
         self.execution_actions = QBoxLayout(QBoxLayout.Direction.TopToBottom)
         self.action_layout_mode = None
-        self.single_section = label("현재 파일 실행", "section")
+        self.single_section = label("현재 파일 실행", "optionSection")
         self.options_layout.addWidget(self.single_section)
         self.execution_actions.addLayout(self.secondary_actions)
         self.execution_actions.addWidget(self.action)
-        self.batch_section = label("일괄 작업", "section")
+        self.batch_section = label("일괄 작업", "optionSection")
         self.execution_actions.addWidget(self.batch_section)
         self.execution_actions.addWidget(self.batch)
         self.execution_scope = ElidedLabel()
@@ -824,7 +824,7 @@ class PivotWorkspace(QMainWindow):
         apply_all.setToolTip("현재 PNG 보정값을 목록 전체에 복사합니다. 이 조작만으로 이미지를 저장하지 않습니다.")
         apply_all.clicked.connect(self.apply_png_all)
         save.addRow(apply_all)
-        save.addRow(label("저장 설정", "section"))
+        save.addRow(label("저장 설정", "optionSection"))
         self.png_save = NoWheelCombo()
         self.png_save.addItems(["원본 폴더에 복사", "한 폴더에 모아 저장", "원본 덮어쓰기"])
         self.png_save.currentIndexChanged.connect(self.refresh_controls)
@@ -946,13 +946,15 @@ class PivotWorkspace(QMainWindow):
         self.host_status = label("", "muted")
         self.host_status.setWordWrap(True)
         self.ase_x, self.ase_y = (NoWheelSpin(minimum=-10000, maximum=10000) for _ in range(2))
-        self.offset_hint = label("피벗 오프셋 · +Y 위", "muted")
+        self.offset_hint = ElidedLabel()
+        self.offset_hint.setProperty("role", "muted")
+        self.offset_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         form.addRow(self.offset_hint)
         form.addRow(self.offset_row(self.ase_x, self.ase_y))
         self.axis = NoWheelCombo()
         self.axis.addItems(["가로+세로", "가로만", "세로만", "보정 안 함"])
         form.addRow("보정 방향", self.axis)
-        storage.addRow(label("저장 설정", "section"))
+        storage.addRow(label("저장 설정", "optionSection"))
         self.ase_suffix = QLineEdit(placeholderText="_pivot / _move")
         self.ase_suffix.setToolTip("{dx}, {dy}는 현재 오프셋 값으로 바뀝니다.")
         storage.addRow("복사본 접미사", self.ase_suffix)
@@ -2097,7 +2099,10 @@ class PivotWorkspace(QMainWindow):
             self.ase_save.setEnabled(not pivot)
             self.ase_save.setVisible(not pivot)
             self.pivot_save_only.setVisible(pivot)
-            self.offset_hint.setText("피봇 오프셋 · +세로는 위" if pivot else "이동 거리 · +세로는 아래")
+            description = ("선택 레이어를 기준점에 맞춤 · +세로는 위" if pivot else
+                           "선택 레이어를 입력한 픽셀만큼 이동 · +세로는 아래")
+            self.offset_hint.set_text(description)
+            self.offset_hint.setToolTip(description)
             self.ase_x.setValue((state.pivot_x if pivot else state.move_x) if state else 0)
             self.ase_y.setValue((state.pivot_y if pivot else state.move_y) if state else 0)
             self.ase_suffix.setText((state.pivot_suffix if pivot else state.move_suffix)
@@ -2398,7 +2403,7 @@ class PivotWorkspace(QMainWindow):
         if mode == 2 and not self.confirm("원본 덮어쓰기",
                 f"PNG {scope}\n이 원본을 백업한 뒤 덮어쓸까요?{warning}"):
             event("qt.png.batch", "cancelled")
-            self.publish_result("저장 취소", "아무 파일도 저장하지 않았습니다.")
+            self.cancel_save_result()
             return
         directory = self.png_directory if mode == 1 else None
         epoch = self.settings_epoch
@@ -2530,13 +2535,13 @@ class PivotWorkspace(QMainWindow):
             if state.move_save == "overwrite" and not self.confirm("원본 덮어쓰기",
                     f"Aseprite {scope}\n이 원본을 백업한 뒤 덮어쓸까요?" + self.large_backup_warning(paths)):
                 event("qt.ase.move", "cancelled")
-                self.publish_result("저장 취소", "아무 파일도 저장하지 않았습니다.")
+                self.cancel_save_result()
                 return
             destination = ("각 원본 파일 · 백업 후 덮어쓰기" if state.move_save == "overwrite" else
                            self.ase_directory or "각 원본 파일 폴더")
             if not self.confirm("이미지 위치 이동 범위",
                     f"{scope}\n현재 파일의 이동 옵션·레이어·프레임 범위를 적용할까요?\n저장: {destination}"):
-                self.publish_result("저장 취소", "아무 파일도 저장하지 않았습니다.")
+                self.cancel_save_result()
                 return
             suffix = suffix_pattern(state.move_suffix, "_move", state.move_x, state.move_y)
             directory = self.ase_directory if state.move_save == "copy" else None
@@ -2757,11 +2762,8 @@ class PivotWorkspace(QMainWindow):
                 rejected = not valid
                 event("qt.ase.batch", "excluded" if rejected else "cancelled")
                 title = "모든 파일 제외" if rejected else "일괄 저장 취소"
-                self.set_status(title, "warning" if rejected else "")
                 reasons = [f"{Path(path).name} · {error}" for path, _, _, _, error in plans if error]
-                self.publish_result(title, "\n".join(("아무 파일도 저장하지 않았습니다.", *reasons)),
-                                    state="warning" if rejected else "",
-                                    reason=reasons[0] if rejected and reasons else "")
+                self.cancel_save_result(title, excluded=len(plans) if rejected else 0, details=reasons)
                 return
             for path, _, _, notes, error in denied:
                 self.history.append(f"{Path(path).name} · 제외 · {error or '; '.join(notes)}")
@@ -2822,10 +2824,38 @@ class PivotWorkspace(QMainWindow):
         layout.addLayout(row)
         dialog.exec()
 
+    def cancel_save_result(self, title="저장 취소", *, excluded=0, details=()):
+        state = "warning" if excluded else ""
+        message = "이번 작업에서 저장한 파일이 없습니다."
+        guidance = (f"{excluded}개 제외 · {message} 대상 파일의 레이어와 적용 범위를 확인하세요."
+                    if excluded else message)
+        self.set_status(f"{title} · {message}", state)
+        self.publish_result(title, "\n".join((guidance, *details)), state=state, reason=guidance)
+
+    @staticmethod
+    def ase_save_guidance(error):
+        lines = [line.strip() for line in str(error or "").splitlines() if line.strip()]
+        summary = lines[0] if lines else "저장 경로에서 결과 파일을 찾지 못했습니다."
+        if len(summary) > 180:
+            summary = summary[:177].rstrip() + "…"
+        cause = str(error or "").casefold()
+        if any(term in cause for term in ("permission denied", "access denied", "access is denied",
+                                          "winerror 5]", "errno 13]", "액세스가 거부")):
+            return "저장할 파일 또는 폴더에 접근할 수 없습니다.", "폴더의 쓰기 권한과 파일 사용 상태를 확인하세요."
+        if any(term in cause for term in ("source changed", "원본 파일이 변경")):
+            return "작업 중 원본 파일이 변경됐습니다.", "파일을 다시 불러온 뒤 작업을 재시도하세요."
+        if any(term in cause for term in ("no such file", "cannot find", "winerror 3]", "errno 2]", "경로를 찾을 수")):
+            return "원본 파일 또는 저장 폴더를 찾을 수 없습니다.", "원본 파일과 저장 폴더의 위치를 확인하세요."
+        if "레이어" in summary or "태그" in summary:
+            return summary, "보정할 레이어와 적용 범위를 다시 선택하세요."
+        if "aseprite" in cause:
+            return summary, "Aseprite에서 원본이 열리는지 확인하고 연결을 점검하세요."
+        return summary, "원본 파일과 저장 위치를 확인한 뒤 필요하면 작업 상세를 확인하세요."
+
     def finish_ase_results(self, results, epoch, operation, *, show_saved=False, excluded=0, overwrite=False):
         success, clipped, failure, unrecorded = 0, 0, 0, 0
         retained = self.retained_for_action()
-        files, failures, reasons = [], [], []
+        files, failures, blocked_reasons, error_reasons = [], [], [], []
         for path, result in results:
             output = result.get("output_path")
             if result.get("ok") and output and Path(output).is_file():
@@ -2855,13 +2885,17 @@ class PivotWorkspace(QMainWindow):
                 where = f" · 프레임 {shown}" if shown else ""
                 failures.append(f"{Path(path).name} · {result.get('error') or '잘림 위험으로 저장을 차단했습니다.'} "
                                 f"· 프레임 {frames}")
-                reasons.append(f"{Path(path).name} · 잘림 위험으로 저장 차단{where}\n보정값 또는 적용 범위를 확인하세요.")
+                blocked_reasons.append(f"{Path(path).name} · 잘림 위험으로 저장 차단{where}\n보정값 또는 적용 범위를 확인하세요.")
                 self.history.append(f"{Path(path).name} · 클리핑 차단 · {result.get('clipped_frames', [])}")
             else:
                 failure += 1
                 failures.append(f"{Path(path).name} · {result.get('error') or '저장 경로에서 결과를 찾지 못했습니다.'}")
-                reasons.append(f"{Path(path).name} · 저장 실패. 상세에서 원인과 경로를 확인하세요.")
+                cause, action = self.ase_save_guidance(result.get("error"))
+                error_reasons.append(f"{Path(path).name} · {cause}\n{action}")
                 self.history.append(f"{Path(path).name} · {result.get('error', '실패')}")
+        if not results and excluded:
+            self.cancel_save_result("모든 파일 제외", excluded=excluded)
+            return
         self.set_status(f"{operation} · 저장 {success}개 · 안전 차단 {clipped}개 · 실행 오류 {failure}개"
                         + (f" · 제외 {excluded}개" if excluded else "")
                         + (f" · 파일 이력 미기록 {unrecorded}개" if unrecorded else ""),
@@ -2870,7 +2904,7 @@ class PivotWorkspace(QMainWindow):
                  "저장하지 못했습니다" if failures else "저장 대상 없음" if not files else
                  "저장 완료" if overwrite else "복사본 저장 완료")
         protection = ("덮어쓰기 · 백업과 파일별 결과는 작업 기록에서 확인" if overwrite else "원본 유지")
-        reason = next((item for item in reasons if "잘림 위험" in item), reasons[0] if reasons else "")
+        reason = "\n".join((*blocked_reasons[:1], *error_reasons[:1]))
         if not reason and unrecorded:
             reason = "파일 이력 미기록 · 작업 기록에서 사유를 확인하세요."
         self.publish_result(title, "\n".join((self.status.text(), protection, *failures)), files,
@@ -2893,7 +2927,13 @@ class PivotWorkspace(QMainWindow):
             self.refresh_controls()
             if error:
                 if self.pending_result:
-                    self.publish_result("저장하지 못했습니다", str(error), state="warning")
+                    path = self.result_context[1]
+                    if self.result_context[0] == 1:
+                        cause, action = self.ase_save_guidance(error)
+                        reason = f"{Path(path).name} · {cause}\n{action}" if path else f"{cause}\n{action}"
+                    else:
+                        reason = ""
+                    self.publish_result("저장하지 못했습니다", str(error), state="warning", reason=reason)
                 self.set_status("작업 실패 · 작업 기록을 확인하세요.", "error")
                 self.history.append(str(error))
                 event("qt.action", "failed", code=type(error).__name__)
@@ -2941,7 +2981,7 @@ class PivotWorkspace(QMainWindow):
         guidance = self.result_reason or (" · ".join(lines[:2]) if lines else "")
         self.result_detail.setText(guidance)
         self.result_detail.setToolTip(detail)
-        self.result_section.setText(f"{headline} · {self.result_reason.replace(chr(10), ' · ')}")
+        self.result_section.setText(f"{headline} · {guidance}")
         self.result_section.setToolTip(detail)
         self.result_section.setProperty("state", state)
         self.result_section.style().unpolish(self.result_section)
@@ -3239,14 +3279,37 @@ class PivotWorkspace(QMainWindow):
         forms = []
         for title in ("Aseprite 연결", "작업 환경", "저장 기본값", "진단 / 정보"):
             page = QWidget()
-            forms.append(QFormLayout(page))
+            form = QFormLayout(page)
+            form.setContentsMargins(14, 12, 14, 12)
+            form.setVerticalSpacing(8)
+            form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+            forms.append(form)
             tabs.addTab(page, title)
         connection, layout, storage, diagnostics = forms
-        dark = QCheckBox("다크 모드", checked=self.dark_theme)
-        top = QCheckBox("항상 위", checked=bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint))
-        dark.toggled.connect(self.set_theme)
-        layout.addRow(dark)
-        layout.addRow(top)
+        layout.addRow(label("작업 환경", "heading"))
+        layout.addRow(label("화면 표시와 창 동작을 설정합니다.", "muted"))
+        theme_row = QHBoxLayout()
+        theme_group = QButtonGroup(dialog)
+        for dark, name in ((True, "다크"), (False, "라이트")):
+            button = QPushButton(name, checkable=True, checked=self.dark_theme == dark)
+            theme_group.addButton(button, int(dark))
+            theme_row.addWidget(button)
+        theme_group.idClicked.connect(lambda choice: self.set_theme(bool(choice)))
+        top = QPushButton(checkable=True, checked=bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint))
+
+        def show_top_state(checked):
+            top.setText("켜짐" if checked else "꺼짐")
+            top.setAccessibleName(f"항상 위 · {top.text()}")
+
+        top.toggled.connect(show_top_state)
+        show_top_state(top.isChecked())
+        for heading, detail, control in (
+            ("화면 테마", "작업 화면의 색상을 바로 변경합니다.", theme_row),
+            ("항상 위", "다른 프로그램 위에 이 창을 유지합니다.", top),
+        ):
+            layout.addRow(label(heading, "optionSection"))
+            layout.addRow(label(detail, "muted"), control)
+        layout.addRow(label("창 불투명도는 메인 화면 하단에서 조절합니다.", "muted"))
         card = HostCard(self)
         connection.addRow(card)
         dialog.finished.connect(card.cancel)
@@ -3269,7 +3332,18 @@ class PivotWorkspace(QMainWindow):
         done.clicked.connect(dialog.accept)
         done.setProperty("role", "primary")
         outer.addWidget(done, alignment=Qt.AlignmentFlag.AlignRight)
-        dialog.resize(560, 440)
+        dialog.setMinimumWidth(525)
+
+        def fit_settings(index):
+            content_height = tabs.widget(index).sizeHint().height()
+            tabs.setFixedHeight(content_height + tabs.tabBar().sizeHint().height() + 8)
+            outer.invalidate()
+            outer.activate()
+            dialog.resize(dialog.width(), outer.sizeHint().height())
+
+        tabs.currentChanged.connect(fit_settings)
+        dialog.resize(525, dialog.sizeHint().height())
+        fit_settings(tabs.currentIndex())
         dialog.exec()
         self.save_preferences(dark=self.dark_theme, top=top.isChecked(), opacity=self.opacity.value(),
                               png_directory=self.png_directory, png_collect=collect.isChecked(),

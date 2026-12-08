@@ -160,11 +160,28 @@ class QtWorkflowTests(unittest.TestCase):
         def settings_review(dialog):
             tabs = dialog.findChild(QTabWidget)
             self.assertEqual(tabs.count(), 4)
+            full_height = dialog.height()
             tabs.setCurrentIndex(1)
-            self.capture_dialog(dialog, "settings-workspace.png")
+            self.app.processEvents()
+            self.assertLess(dialog.height(), full_height)
+            page = tabs.currentWidget()
+            buttons = {b.text(): b for b in page.findChildren(QPushButton)}
+            self.assertTrue(buttons["다크"].isChecked())
+            self.assertFalse(buttons["라이트"].isChecked())
+            self.capture_dialog(dialog, "settings-refined-dark.png")
+            buttons["라이트"].click()
+            self.assertTrue(buttons["라이트"].isChecked())
+            self.assertFalse(buttons["다크"].isChecked())
+            self.assertFalse(self.window.dark_theme)
+            buttons["꺼짐"].click()
+            self.assertEqual(buttons["꺼짐"].text(), "켜짐")
+            self.capture_dialog(dialog, "settings-refined-light.png")
         check = self.review_dialog("작업 공간 설정", settings_review)
         self.window.show_settings()
         check()
+        saved = self.window.settings_store.read()[0]["qt_workspace"]
+        self.assertFalse(saved["dark"])
+        self.assertTrue(saved["top"])
 
     def test_ux04_host_opacity_and_hover(self):
         w = self.window
@@ -270,8 +287,18 @@ class QtWorkflowTests(unittest.TestCase):
             self.assertIn(text, w.operation_result[1])
         self.assertIn("프레임 1, 2, 4 외 1개", w.result_reason)
         w.finish_ase_results([], w.settings_epoch, "일괄 저장", excluded=2)
-        self.assertEqual(w.operation_result[0], "저장 대상 없음")
+        self.assertEqual(w.operation_result[0], "모든 파일 제외")
         self.assertFalse(w.operation_result[2])
+        self.assertIn("2개 제외", w.result_reason)
+        self.assertIn("저장한 파일이 없습니다", w.status.text())
+        self.assertFalse(w.latest_view.isEnabled())
+        w.resize(842, 770)
+        w.cancel_save_result()
+        self.assertTrue(w.result_section.isVisible())
+        self.assertIn("저장 취소", w.result_section.text())
+        self.assertFalse(w.latest_folder.isEnabled())
+        self.assertNotIn(expected.name, w.result_section.text())
+        self.capture("cancelled-narrow.png")
 
     def test_ux04_master_check_preserves_scope_and_undo(self):
         w = self.window
@@ -432,13 +459,24 @@ s:saveAs(app.params["out"])
         self.assertTrue(output.is_file())
         self.assertIsNotNone(engine.inspect_aseprite_file(str(output)))
         self.assertEqual(sprite.read_bytes(), before)
-        self.wait(lambda: w.image_labels[1].text().startswith("저장된 결과"))
+        self.wait(lambda: w.image_labels[1].text() == "저장된 결과 · 파일에서 읽음"
+                  and all(canvas.image is not None for canvas in w.canvases))
         source_frames = read_frame_pairs(w.host, path, 1, 2, info, state, True, {}, str(output),
                                          w.outputs[path][1], stamp(path))
         self.assertNotEqual(source_frames[1][1].getchannel("A").getbbox(),
                             source_frames[1][0].getchannel("A").getbbox())
         self.ux04_capture(w, "saved-result.png")
         self.capture("saved-result.png")
+        def review_saved_file(dialog):
+            commands = {b.text(): b for b in dialog.findChildren(QPushButton) if "파일 작업" in b.text()}
+            self.assertTrue(commands["파일 작업 실행 취소"].isEnabled())
+            self.assertFalse(commands["파일 작업 다시 실행"].isEnabled())
+            labels = dialog.findChildren(QLabel)
+            self.assertTrue(any(f"{output.name} · 복사본" in item.text() for item in labels))
+            self.capture_dialog(dialog, "file-history.png")
+        check = self.review_dialog("파일 작업 이력", review_saved_file)
+        w.file_history_button.click()
+        check()
         w.ase_x.setValue(999)
         w.run_copy()
         self.wait(lambda: w.operation_result and w.operation_result[0] == "저장하지 못했습니다")
@@ -463,6 +501,16 @@ s:saveAs(app.params["out"])
         self.assertIn("실행 오류 1개", w.operation_result[1])
         self.assertFalse(w.operation_result[2])
         self.assertTrue(output.is_file())
+        self.assertIn("저장 폴더를 찾을 수 없습니다", w.result_detail.text())
+        self.assertIn("Missing Folder", w.operation_result[1])
+        self.assertIn("원본 파일과 저장 폴더", w.result_detail.text())
+        self.wait(lambda: all(canvas.image is not None for canvas in w.canvases))
+        self.capture("execution-error.png")
+        w.resize(842, 770)
+        self.wait(w.result_section.isVisible)
+        self.assertIn("저장 폴더를 찾을 수 없습니다", w.result_section.text())
+        self.assertIn("원본 파일과 저장 폴더", w.result_section.text())
+        self.capture("execution-error-narrow.png")
 
         def host_review(dialog):
             card = dialog.findChild(HostCard)
