@@ -97,10 +97,17 @@ for _, t in ipairs(sprite.tags) do
     table.insert(tags, {name=t.name, fromFrame=t.fromFrame.frameNumber, toFrame=t.toFrame.frameNumber})
 end
 
+local durations_ms = {}
+for _, frame in ipairs(sprite.frames) do
+    local duration = frame.duration
+    table.insert(durations_ms, duration and math.floor(duration * 1000 + 0.5) or 0)
+end
+
 local data = {
     width = sprite.width,
     height = sprite.height,
     frames = #sprite.frames,
+    durations_ms = durations_ms,
     layers = layers,
     tags = tags
 }

@@ -14,16 +14,18 @@ from importlib.util import find_spec
 if find_spec("PySide6") is None:
     raise unittest.SkipTest("Qt prototype requirements are optional")
 
-from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QWheelEvent
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QHelpEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QMessageBox, QPlainTextEdit, QScrollArea,
                                QLabel, QPushButton, QRadioButton, QSlider, QStyle, QStyleOptionComboBox,
-                               QStyleOptionSpinBox, QTabWidget, QTreeWidget)
+                               QStyleOptionSpinBox, QTabWidget, QToolTip, QTreeWidget)
 
 from pivot_aseprite import AsepriteEngine
 from pivot_qt import PixelCanvas, PivotWorkspace, apply_theme, process_image, qimage
 from pivot_settings import SettingsStore
+from pivot_qt_host import HostCard
+from pivot_playback import read_frame_pairs, stamp
 
 
 def make_sprite(path, variant=0):
@@ -48,7 +50,8 @@ class QtWorkflowTests(unittest.TestCase):
         apply_theme(cls.app)
 
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="pivot-qt-test-")
+        capture = os.environ.get("PIVOT_UX04_CAPTURE")
+        self.temp = tempfile.TemporaryDirectory(prefix="pivot-qt-test-", dir=Path("build").resolve() if capture else None)
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name)
         store = patch("pivot_qt.default_store", return_value=SettingsStore(self.directory / "settings.json"))
@@ -162,6 +165,266 @@ class QtWorkflowTests(unittest.TestCase):
         check = self.review_dialog("작업 공간 설정", settings_review)
         self.window.show_settings()
         check()
+
+    def test_ux04_host_opacity_and_hover(self):
+        w = self.window
+        w.resize(1220, 790)
+        w.injected_host = False
+        w.set_host("")
+        self.assertTrue(w.should_offer_host())
+        check = self.review_dialog("Aseprite 연결", lambda dialog: self.assertIsNotNone(dialog.findChild(HostCard)))
+        w.choose_host()
+        check()
+        self.assertFalse(w.should_offer_host())
+        self.assertEqual(w.settings_store.read()[0]["qt_workspace"]["host_setup"], "deferred")
+        candidate = self.directory / "Aseprite.exe"
+        candidate.touch()
+        profile = {"key": "keep"}
+        w.settings_store.save({**w.settings_store.read()[0], "legacy": profile})
+        card = HostCard(w)
+        with patch.object(w, "find_host", return_value=str(candidate)):
+            card.discover()
+        self.assertIn("실행 미확인", card.status.text())
+        self.assertFalse(card.commit.isEnabled())
+        with patch.object(QFileDialog, "getOpenFileName", return_value=("", "")):
+            card.select()
+        self.assertEqual(card.candidate, str(candidate))
+        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(candidate), "")):
+            card.select()
+        with patch.object(AsepriteEngine, "run_aseprite_cli", return_value=(False, "Aseprite CLI timed out")):
+            card.probe()
+            self.wait(lambda: "연결 실패" in card.status.text())
+        with patch.object(AsepriteEngine, "run_aseprite_cli", return_value=(True, "Aseprite 1.3.18.6")):
+            card.probe()
+            self.wait(card.commit.isEnabled)
+        with patch.object(w.settings_store, "save", side_effect=OSError("denied")):
+            card.save()
+            self.assertIn("설정 저장 실패", card.status.text())
+        self.assertEqual(w.host, "")
+        card.save()
+        self.assertIn("설정 저장 완료", card.status.text())
+        self.assertEqual(w.settings_store.read()[0]["aseprite_path"], str(candidate))
+        self.assertEqual(w.settings_store.read()[0]["legacy"], profile)
+
+        with patch.object(w.settings_store, "save", wraps=w.settings_store.save) as save:
+            w.opacity.setValue(85)
+            w.opacity.setValue(73)
+            self.assertEqual(w.opacity_caption.text(), "73%")
+            self.assertAlmostEqual(w.windowOpacity(), 0.73, places=2)
+            save.assert_not_called()
+            self.wait(lambda: save.call_count == 1)
+        restored = PivotWorkspace()
+        try:
+            self.assertEqual(restored.opacity.value(), 73)
+            self.assertFalse(restored.should_offer_host())
+        finally:
+            restored.close()
+        for dark in (True, False):
+            w.set_theme(dark)
+            for control in (w.add_button, w.opacity, w.file_history_button):
+                point = control.rect().center()
+                self.app.sendEvent(control, QHelpEvent(QEvent.Type.ToolTip, point, control.mapToGlobal(point)))
+                self.assertTrue(QToolTip.isVisible())
+                self.assertEqual(QToolTip.text(), control.toolTip())
+                QToolTip.hideText()
+
+    def test_ux04_master_check_preserves_scope_and_undo(self):
+        w = self.window
+        sprite = self.directory / "Layer Test.aseprite"
+        sprite.touch()
+        self.drop([sprite])
+        key = w.current_path()
+        metadata = {"width": 32, "height": 32, "frames": 12,
+                    "layers": [{"path": "Group", "name": "Group", "isGroup": True, "isVisible": True},
+                               {"path": "Group/One", "name": "One", "isGroup": False, "isVisible": True},
+                               {"path": "Group/Two", "name": "Two", "isGroup": False, "isVisible": False}],
+                    "tags": [{"name": "Idle", "fromFrame": 1, "toFrame": 4},
+                             {"name": "Run", "fromFrame": 5, "toFrame": 12}]}
+        w.metadata[key] = metadata
+        w.populate_metadata(metadata)
+        w.tags.setCurrentItem(w.tags.topLevelItem(1))
+        w.inspector_filters[w.layers].setText("One")
+        group = w.layers.topLevelItem(0)
+        group.setExpanded(False)
+        view, edit = (w.layers.header().boxes[col] for col in (1, 2))
+        master = w.tags.header().boxes[0]
+        self.assertEqual(view.checkState(), Qt.CheckState.PartiallyChecked)
+        self.assertEqual(edit.checkState(), Qt.CheckState.Checked)
+        count = len(w.edit_undo)
+        view.click()
+        self.assertEqual(view.checkState(), Qt.CheckState.Checked)
+        self.assertEqual(group.child(1).checkState(1), Qt.CheckState.Checked)
+        self.assertEqual(len(w.edit_undo), count + 1)
+        w.apply_edit()
+        self.assertEqual(view.checkState(), Qt.CheckState.PartiallyChecked)
+        master.click()
+        self.assertEqual(master.checkState(), Qt.CheckState.Checked)
+        self.assertEqual(w.tags.currentItem().text(0), "Run")
+        self.assertEqual(w.checked_paths(), [key])
+        edit.click()
+        self.assertEqual(edit.checkState(), Qt.CheckState.Unchecked)
+        self.assertIsNone(w.layers.topLevelItem(0).data(2, Qt.ItemDataRole.CheckStateRole))
+
+    def test_ux04_late_preview_and_probe_are_discarded(self):
+        w = self.window
+        host = self.directory / "Aseprite.exe"
+        host.touch()
+        w.set_host(str(host))
+        sprite = self.directory / "Mock.aseprite"
+        sprite.touch()
+        self.drop([sprite])
+        key = w.current_path()
+        info = {"width": 32, "height": 32, "frames": 2, "durations_ms": [120, 250], "tags": [],
+                "layers": [{"path": "Body", "name": "Body", "isGroup": False, "isVisible": True}]}
+        w.metadata[key] = info
+        w.populate_metadata(info)
+        w.preview_timer.stop()
+        ready, resume = Event(), Event()
+        picture = Image.new("RGBA", (32, 32), "red")
+
+        def slow(*args):
+            ready.set()
+            resume.wait(3)
+            return {1: (picture, picture)}
+
+        with patch("pivot_qt.read_frame_pairs", side_effect=slow):
+            try:
+                w.toggle_playback()
+                self.wait(ready.is_set)
+                w.set_mode(0)
+            finally:
+                resume.set()
+            self.wait(lambda: w.queue.active is None)
+        self.assertIsNone(w.playback)
+        self.assertIsNone(w.canvases[0].image)
+
+        ready.clear()
+        resume.clear()
+        card = HostCard(w)
+        old_path = card.candidate
+
+        def slow_version(*args):
+            ready.set()
+            resume.wait(3)
+            return True, "Aseprite 1.3.18.6"
+
+        with patch.object(AsepriteEngine, "run_aseprite_cli", side_effect=slow_version):
+            try:
+                card.probe()
+                self.wait(ready.is_set)
+                card.set_candidate("")
+            finally:
+                resume.set()
+            self.wait(lambda: not w.busy)
+        self.assertIn("미연결", card.status.text())
+        self.assertFalse(card.commit.isEnabled())
+        self.assertEqual(w.host, old_path)
+
+    @unittest.skipUnless(os.environ.get("PIVOT_TEST_ASEPRITE"), "real Aseprite not requested")
+    def test_ux04_real_playback_and_results(self):
+        w = self.window
+        w.resize(1440, 900)
+        sprite = self.directory / "Scout.aseprite"
+        art = self.directory / "Art.png"
+        script = self.directory / "play.lua"
+        make_sprite(art)
+        script.write_text("""
+local s=Sprite(320, 320)
+local layer=s.layers[1]
+layer.name="Body"
+local image=Image{fromFile=app.params["png"]}
+for i=2,5 do s:newEmptyFrame() end
+for i=1,5 do
+  s.frames[i].duration=(i+1)*0.09
+  if i~=4 then s:newCel(layer,i,image,Point(i*20,25)) end
+end
+local tag=s:newTag(2,4)
+tag.name="Run"
+s:saveAs(app.params["out"])
+""", encoding="utf-8")
+        engine = AsepriteEngine(w.host)
+        ok, detail = engine.run_aseprite_cli(["--script-param", f"png={art}", "--script-param",
+                                             f"out={sprite}", "--script", script])
+        self.assertTrue(ok, detail)
+        self.drop([sprite])
+        self.wait(lambda: w.mode == 1 and w.canvases[0].image is not None)
+        path = w.current_path()
+        info = w.metadata[path]
+        self.assertEqual(len(info["durations_ms"]), 5)
+        for actual, expected in zip(info["durations_ms"], [180, 270, 360, 450, 540]):
+            self.assertAlmostEqual(actual, expected, delta=1)
+        state = w.ase_options[path]
+        w.ranges.setCurrentIndex(1)
+        pairs = read_frame_pairs(w.host, path, 2, 4, info, state, True, {}, None, None, stamp(path))
+        self.assertEqual(pairs[2][0].getchannel("A").getbbox()[0], 45)
+        self.assertFalse(pairs[4][0].getchannel("A").getbbox())
+        w.tags.setCurrentItem(w.tags.topLevelItem(0))
+        w.play_scope.setCurrentIndex(1)
+        target_tags, edit_count = state.tags.copy(), len(w.edit_undo)
+        w.play_button.click()
+        self.wait(lambda: w.playback and w.playback["current"] == 2)
+        self.ux04_capture(w, "controls.png")
+        self.assertGreater(w.playback_timer.remainingTime(), 100)
+        self.wait(lambda: w.playback and w.playback["current"] == 4)
+        self.wait(lambda: w.playback and w.playback["current"] == 2)
+        w.play_button.click()
+        self.assertIsNone(w.playback)
+        self.assertEqual(w.frame.value(), 2)
+        self.assertEqual(state.tags, target_tags)
+        self.assertEqual(len(w.edit_undo), edit_count)
+        w.play_scope.setCurrentIndex(0)
+        w.frame_slider.setValue(5)
+        w.play_button.click()
+        self.wait(lambda: w.playback and w.playback["current"] == 5)
+        self.wait(lambda: w.playback and w.playback["current"] == 1)
+        w.frame_slider.setValue(3)
+        self.assertIsNone(w.playback)
+        before = sprite.read_bytes()
+        w.run_copy()
+        self.wait(lambda: w.operation_result and "저장 완료" in w.operation_result[0])
+        output = Path(w.operation_result[2][0][1])
+        self.assertTrue(output.is_file())
+        self.assertIsNotNone(engine.inspect_aseprite_file(str(output)))
+        self.assertEqual(sprite.read_bytes(), before)
+        self.wait(lambda: w.image_labels[1].text() == "저장된 결과")
+        source_frames = read_frame_pairs(w.host, path, 1, 2, info, state, True, {}, str(output),
+                                         w.outputs[path][1], stamp(path))
+        self.assertNotEqual(source_frames[1][1].getchannel("A").getbbox(),
+                            source_frames[1][0].getchannel("A").getbbox())
+        self.ux04_capture(w, "saved-result.png")
+        w.ase_x.setValue(999)
+        w.run_copy()
+        self.wait(lambda: w.operation_result and w.operation_result[0] == "저장하지 못했습니다")
+        self.assertIn("클리핑", w.operation_result[1])
+        self.assertFalse(w.operation_result[2])
+        self.assertEqual(sprite.read_bytes(), before)
+        self.wait(lambda: w.canvases[0].image is not None)
+        self.ux04_capture(w, "blocked-result.png")
+        w.ase_x.setValue(0)
+        w.ase_directory = str(self.directory / "Missing Folder")
+        w.run_copy()
+        self.wait(lambda: w.operation_result and w.operation_result[0] == "저장하지 못했습니다")
+        self.assertIn("실패 1개", w.operation_result[1])
+        self.assertFalse(w.operation_result[2])
+        self.assertTrue(output.is_file())
+
+        def host_review(dialog):
+            card = dialog.findChild(HostCard)
+            self.assertIn("실행 미확인", card.status.text())
+            card.probe()
+            self.wait(card.commit.isEnabled)
+            card.save()
+            self.assertIn("설정 저장 완료", card.status.text())
+            self.ux04_capture(dialog, "host-setup.png")
+        check = self.review_dialog("Aseprite 연결", host_review)
+        w.choose_host()
+        check()
+
+    def ux04_capture(self, widget, name):
+        folder = os.environ.get("PIVOT_UX04_CAPTURE")
+        if folder:
+            self.app.processEvents()
+            self.assertTrue(widget.grab().save(str(Path(folder) / name)))
 
     def test_followup_compact_preview_preserves_split(self):
         w = self.window
@@ -759,7 +1022,7 @@ sprite:saveAs(app.params["out"])
         png = (w.png_x, w.png_y, w.png_center, w.png_trim, w.png_flip_h, w.png_flip_v,
                w.png_rotate, w.png_order, w.png_save, w.output_button, w.action)
         ase = (w.ase_x, w.ase_y, w.axis, w.host_button, w.action)
-        storage = (w.ase_suffix, w.ase_save, w.ase_output)
+        storage = (w.ase_suffix, w.pivot_save_only, w.ase_output)
         for dark in (True, False):
             w.set_theme(dark)
             for width in (1120, 640):
@@ -810,7 +1073,7 @@ sprite:saveAs(app.params["out"])
                             w.compact_toggle.click()
                             QTest.qWait(30)
                             self.assert_unclipped((w.tags.viewport(), w.layers.viewport(),
-                                                   w.frame, w.ranges, w.action))
+                                                   w.frame_total, w.ranges, w.action))
                             w.compact_toggle.click()
                             QTest.qWait(30)
                             self.assert_unclipped(ase)
@@ -860,8 +1123,8 @@ sprite:saveAs(app.params["out"])
         self.wait(lambda: "분석 완료" in self.window.status.text())
         self.assertIn("2프레임", self.window.status.text())
         self.wait(lambda: "정밀 이동량" in self.window.preview_text.text())
-        self.assertEqual(self.window.analysis_button.text(), "현재 파일 프레임 분석")
-        self.assertEqual(self.window.action.text(), "현재 파일 피봇 복사본")
+        self.assertEqual(self.window.analysis_button.text(), "프레임별 보정 분석")
+        self.assertEqual(self.window.action.text(), "피봇 보정 후 복사본 저장")
         self.window.set_file_checks(False)
         self.assertFalse(self.window.batch.isEnabled())
         self.assertTrue(self.window.action.isEnabled())

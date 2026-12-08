@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import shutil
 import sys
-from datetime import datetime
 from time import monotonic
 
 from PIL import Image, ImageDraw
@@ -20,7 +19,7 @@ from PySide6.QtWidgets import (
     QPushButton, QSizePolicy, QSpinBox, QSplitter, QStackedWidget,
     QToolButton, QVBoxLayout, QWidget, QAbstractItemView, QHeaderView, QInputDialog,
     QLineEdit, QMessageBox, QTreeWidget, QTreeWidgetItem, QSlider, QBoxLayout, QTabWidget,
-    QRadioButton, QStyledItemDelegate,
+    QRadioButton, QStyle, QStyleOptionHeader, QStyledItemDelegate,
 )
 
 from pivot_aseprite import AsepriteEngine
@@ -28,6 +27,8 @@ from pivot_diagnostics import VERSION, configure_logging, event, read_recent_eve
 from pivot_png import process_image, save_png
 from pivot_files import fingerprint, safe_filename, same_path
 from pivot_file_history import FileHistory
+from pivot_playback import block_length, duration_ms, read_frame_pairs, stamp
+from pivot_qt_host import HostCard
 from pivot_workspace_state import (ase_arguments, initial_ase_options, pivot_kwargs, plan_pivot,
                                    png_defaults, predict_shift, selected_tags, shifted, suffix_pattern)
 from pivot_qt_theme import EDGE, ICONS, apply_theme
@@ -116,6 +117,57 @@ class NoWheelSpin(QSpinBox):
 class NoWheelCombo(QComboBox):
     def wheelEvent(self, event):
         event.ignore()
+
+class NoWheelSlider(QSlider):
+    def wheelEvent(self, event):
+        event.ignore()
+
+
+class HeaderToggle(QCheckBox):
+    requested = Signal()
+
+    def nextCheckState(self):
+        self.requested.emit()
+
+
+class InspectorHeader(QHeaderView):
+    def __init__(self, tree, columns, toggle):
+        self.boxes = {}
+        super().__init__(Qt.Orientation.Horizontal, tree)
+        for column, title in columns.items():
+            box = HeaderToggle(title, self.viewport())
+            box.setTristate(True)
+            box.setAccessibleName(f"{title} 전체 체크")
+            box.requested.connect(lambda col=column: toggle(tree, col))
+            self.boxes[column] = box
+        self.sectionResized.connect(self.place_boxes)
+        self.geometriesChanged.connect(self.place_boxes)
+
+    def sectionSizeFromContents(self, index):
+        size = super().sectionSizeFromContents(index)
+        if box := self.boxes.get(index):
+            size.setWidth(max(size.width(), box.sizeHint().width() + 8))
+        return size
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.place_boxes()
+
+    def place_boxes(self, *_):
+        for index, box in self.boxes.items():
+            box.resize(min(self.sectionSize(index), box.sizeHint().width()), self.viewport().height())
+            box.move(self.sectionViewportPosition(index) + 3, 0)
+
+    def paintSection(self, painter, rect, index):
+        if index in self.boxes:
+            option = QStyleOptionHeader()
+            self.initStyleOptionForIndex(option, index)
+            option.text = ""
+            option.rect = rect
+            self.style().drawControl(QStyle.ControlElement.CE_Header, option, painter, self)
+        else:
+            super().paintSection(painter, rect, index)
+
 
 class InspectorRows(QStyledItemDelegate):
     def sizeHint(self, option, index):
@@ -296,11 +348,19 @@ class PivotWorkspace(QMainWindow):
         screen = self.screen().availableGeometry()
         self.resize(min(1440, screen.width() - 24), min(950, screen.height() - 72))
         self.queue = JobQueue()
+        self.operation_result = None
+        self.pending_result = False
+        self.result_context = None
+        self.playback = None
+        self.playback_timer = QTimer(self, singleShot=True)
+        self.playback_timer.timeout.connect(self.advance_playback)
+        self.playback_watch = QFileSystemWatcher(self)
+        self.playback_watch.fileChanged.connect(self.playback_file_changed)
         self.generation = 0
         self.busy = False
         self.mode = 0
         self.host = host if host is not None else default_store().read()[0].get("aseprite_path")
-        self.auto_host = host is None
+        self.injected_host = host is not None
         self.dark_theme = True
         self.split_sizes = {}
         self.compact_split_sizes = {}
@@ -369,10 +429,13 @@ class PivotWorkspace(QMainWindow):
         self.files_toggle.setToolTip("파일 패널 접기 / 펼치기 · 현재 파일과 체크 상태 유지")
         top.addWidget(self.files_toggle)
         history = QPushButton("작업 기록")
+        history.setToolTip("현재 세션의 처리 결과와 로컬 진단 기록을 확인합니다.")
         history.clicked.connect(self.show_history)
         top.addWidget(history)
         for title, handler in (("도움말", self.show_help), ("설정", self.show_settings)):
             button = QPushButton(title)
+            button.setToolTip("Aseprite 연결과 작업 환경을 설정합니다." if title == "설정" else
+                              "그림으로 보정, 저장, 실행 취소의 차이를 확인합니다.")
             button.clicked.connect(handler)
             top.addWidget(button)
         outer.addLayout(top)
@@ -389,7 +452,7 @@ class PivotWorkspace(QMainWindow):
         self.add_button = self.tool("파일 추가 (Ctrl+O)", "file", self.open_files)
         self.remove_button = self.tool("목록에서 제거 (Delete)", "remove", self.remove_file)
         bar.addWidget(self.add_button)
-        bar.addWidget(self.tool("폴더 추가", "folder", self.open_folder))
+        bar.addWidget(self.tool("선택한 폴더에서 지원하는 작업 파일을 찾아 목록에 추가합니다.", "folder", self.open_folder))
         bar.addWidget(self.remove_button)
         files_layout.addLayout(bar)
         self.file_search = QLineEdit(placeholderText="파일 찾기")
@@ -426,11 +489,14 @@ class PivotWorkspace(QMainWindow):
         self.hidden_checks.setWordWrap(True)
         files_layout.addWidget(self.hidden_checks)
         file_tools = QHBoxLayout()
-        for title, handler in (("전체 체크", lambda: self.set_file_checks(True)),
-                               ("해제", lambda: self.set_file_checks(False)),
-                               ("비우기", self.clear_files)):
+        for title, handler, tip in (
+            ("전체 체크", lambda: self.set_file_checks(True), "검색으로 숨긴 파일까지 체크합니다."),
+            ("해제", lambda: self.set_file_checks(False), "현재 모드의 전체 파일 체크를 해제합니다."),
+            ("비우기", self.clear_files, "현재 목록과 파일별 설정을 초기화합니다. 원본 파일은 유지합니다."),
+        ):
             button = QPushButton(title)
             button.clicked.connect(handler)
+            button.setToolTip(tip)
             file_tools.addWidget(button)
         files_layout.addLayout(file_tools)
         shell.addWidget(files)
@@ -498,8 +564,13 @@ class PivotWorkspace(QMainWindow):
         self.center.splitterMoved.connect(lambda *_: self.remember_center_sizes())
         self.work.addWidget(self.center)
 
-        options, self.options_layout = panel()
+        options, self.options_shell = panel()
         self.options_panel = options
+        self.options_content = QWidget()
+        self.options_layout = QVBoxLayout(self.options_content)
+        self.options_layout.setContentsMargins(0, 0, 0, 0)
+        self.options_layout.setSpacing(8)
+        self.options_shell.addWidget(self.options_content)
         option_header = QHBoxLayout()
         self.option_title = label("보정 옵션", "heading")
         option_header.addWidget(self.option_title)
@@ -517,7 +588,7 @@ class PivotWorkspace(QMainWindow):
         self.ase_operation.addItems(["피봇 보정", "이미지 위치 이동"])
         self.options_stack = OptionPages()
         self.options_stack.currentChanged.connect(self.options_stack.updateGeometry)
-        self.options_layout.addWidget(self.options_stack, 1)
+        self.options_layout.addWidget(self.options_stack)
         self.build_png_options()
         self.build_ase_options()
         self.ase_operation.currentIndexChanged.connect(self.ase_controls)
@@ -544,12 +615,43 @@ class PivotWorkspace(QMainWindow):
         self.batch.clicked.connect(self.run_pivot_batch)
         self.secondary_actions = QBoxLayout(QBoxLayout.Direction.TopToBottom)
         self.secondary_actions.addWidget(self.analysis_button)
-        self.secondary_actions.addWidget(self.batch)
         self.execution_actions = QBoxLayout(QBoxLayout.Direction.TopToBottom)
-        self.inline_actions = False
+        self.action_layout_mode = None
         self.execution_actions.addLayout(self.secondary_actions)
         self.execution_actions.addWidget(self.action)
+        self.batch_section = label("일괄 작업", "section")
+        self.execution_actions.addWidget(self.batch_section)
+        self.execution_actions.addWidget(self.batch)
+        self.execution_scope = ElidedLabel()
+        self.execution_scope.setTextFormat(Qt.TextFormat.PlainText)
+        self.execution_scope.setProperty("role", "section")
+        self.execution_scope.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.options_layout.addWidget(self.execution_scope)
         self.options_layout.addLayout(self.execution_actions)
+        self.result_panel, result_body = panel()
+        result_body.setContentsMargins(9, 8, 9, 8)
+        result_body.setSpacing(4)
+        self.result_headline = label("", "heading")
+        self.result_path = ElidedLabel()
+        self.result_path.setTextFormat(Qt.TextFormat.PlainText)
+        self.result_path.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.result_detail = ElidedLabel()
+        self.result_detail.setTextFormat(Qt.TextFormat.PlainText)
+        self.result_detail.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        result_body.addWidget(self.result_headline)
+        result_body.addWidget(self.result_path)
+        result_body.addWidget(self.result_detail)
+        result_controls = QHBoxLayout()
+        for title, callback in (("폴더 열기", self.open_latest_output), ("저장된 결과", self.view_latest_output),
+                                ("상세", self.show_operation_result)):
+            button = QPushButton(title)
+            button.clicked.connect(callback)
+            result_controls.addWidget(button)
+        self.latest_folder, self.latest_view, _ = (
+            result_controls.itemAt(i).widget() for i in range(result_controls.count()))
+        result_body.addLayout(result_controls)
+        self.options_layout.addWidget(self.result_panel)
+        self.result_panel.hide()
         self.work.addWidget(options)
         self.work.setSizes([610, 245])
         self.work.setStretchFactor(0, 1)
@@ -563,6 +665,25 @@ class PivotWorkspace(QMainWindow):
         self.batch_report.clicked.connect(self.show_batch_report)
         self.batch_report.hide()
         result_line.addWidget(self.batch_report)
+        self.latest_details = QPushButton("저장 결과")
+        self.latest_details.clicked.connect(self.show_operation_result)
+        self.latest_details.hide()
+        result_line.addWidget(self.latest_details)
+        opacity = self.preferences.get("opacity", 100)
+        initial_opacity = max(30, min(100, opacity)) if isinstance(opacity, int) else 100
+        self.opacity = NoWheelSlider(Qt.Orientation.Horizontal, minimum=30, maximum=100, value=initial_opacity)
+        self.opacity.setFixedWidth(108)
+        self.opacity.setAccessibleName("창 불투명도")
+        self.opacity.setToolTip("메인 창 투명도를 조절합니다. 100%는 불투명이며 설정은 다음 실행에도 유지됩니다.")
+        self.opacity_caption = label(f"{initial_opacity}%", "muted")
+        self.opacity_caption.setMinimumWidth(35)
+        self.opacity_timer = QTimer(self, singleShot=True, interval=450)
+        self.opacity_timer.timeout.connect(self.save_opacity)
+        self.opacity.valueChanged.connect(self.change_opacity)
+        self.opacity.sliderReleased.connect(self.save_opacity)
+        result_line.addWidget(label("창 불투명도", "muted"))
+        result_line.addWidget(self.opacity)
+        result_line.addWidget(self.opacity_caption)
         self.file_history_button = QPushButton("파일 이력")
         self.file_history_button.setToolTip("실제 저장 파일의 실행 취소와 다시 실행")
         self.file_history_button.clicked.connect(self.show_file_history)
@@ -588,13 +709,13 @@ class PivotWorkspace(QMainWindow):
         QApplication.instance().installEventFilter(self)
         self.set_mode(0)
         self.set_theme(self.preferences.get("dark", True))
-        opacity = self.preferences.get("opacity", 100)
-        self.setWindowOpacity(max(30, min(100, opacity)) / 100 if isinstance(opacity, int) else 1)
+        self.setWindowOpacity(initial_opacity / 100)
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, self.preferences.get("top") is True)
         if isinstance(self.preferences.get("png_directory"), str):
             self.png_directory = self.preferences["png_directory"]
         self.png_save.setCurrentIndex(int(bool(self.png_directory) and self.preferences.get("png_collect") is True))
         self.refresh_controls()
+        self.add_tooltips()
 
     def tool(self, title, icon, callback):
         button = QToolButton()
@@ -662,6 +783,7 @@ class PivotWorkspace(QMainWindow):
         self.png_rotate.currentIndexChanged.connect(self.png_changed)
         self.png_order.currentIndexChanged.connect(self.png_changed)
         apply_all = QPushButton("모든 파일에 설정 적용")
+        apply_all.setToolTip("현재 PNG 보정값을 목록 전체에 복사합니다. 이 조작만으로 이미지를 저장하지 않습니다.")
         apply_all.clicked.connect(self.apply_png_all)
         save.addRow(apply_all)
         save.addRow(label("저장 설정", "section"))
@@ -697,6 +819,7 @@ class PivotWorkspace(QMainWindow):
             self.inspector_counts.append(count)
             layout_.addLayout(heading)
         self.layers = QTreeWidget()
+        self.layers.setHeader(InspectorHeader(self.layers, {1: "보기", 2: "보정"}, self.toggle_tree))
         self.layers.setHeaderLabels(["레이어", "보기", "보정"])
         self.layers.headerItem().setToolTip(1, "미리보기 화면에 표시할 레이어")
         self.layers.headerItem().setToolTip(2, "실제로 위치 이동 또는 피봇 보정할 레이어")
@@ -706,17 +829,14 @@ class PivotWorkspace(QMainWindow):
         self.layers.header().setStretchLastSection(False)
         self.layers.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.layers.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.layers.header().setSectionsClickable(True)
-        self.layers.header().sectionClicked.connect(lambda col: self.toggle_tree(self.layers, col) if col else None)
         self.layers.itemChanged.connect(self.layer_changed)
         self.tags = QTreeWidget()
+        self.tags.setHeader(InspectorHeader(self.tags, {0: "태그"}, self.toggle_tree))
         self.tags.setHeaderLabels(["태그", "프레임"])
         self.tags.setUniformRowHeights(True)
         self.tags.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.tags.header().setStretchLastSection(False)
         self.tags.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        self.tags.header().setSectionsClickable(True)
-        self.tags.header().sectionClicked.connect(lambda col: self.toggle_tree(self.tags, 0) if not col else None)
         self.tags.itemChanged.connect(self.layer_changed)
         self.tags.currentItemChanged.connect(self.tag_selected)
         self.inspector_filters = {}
@@ -731,7 +851,9 @@ class PivotWorkspace(QMainWindow):
             field.textChanged.connect(lambda text, view=tree: self.filter_tree(view, text))
             box.addWidget(field)
             box.addWidget(tree, 1)
-        self.frame = NoWheelSpin(minimum=1, maximum=1)
+        self.frame_bar = QWidget()
+        self.frame = NoWheelSpin(self.frame_bar, minimum=1, maximum=1)
+        self.frame.hide()
         self.frame.valueChanged.connect(self.frame_changed)
         self.frame_slider = QSlider(Qt.Orientation.Horizontal, minimum=1, maximum=1)
         self.frame_slider.setAccessibleName("미리볼 프레임 탐색")
@@ -740,22 +862,28 @@ class PivotWorkspace(QMainWindow):
         self.ranges = NoWheelCombo()
         self.ranges.addItems(["체크한 태그 범위에 적용", "전체 프레임에 적용"])
         self.ranges.currentIndexChanged.connect(self.ase_changed)
-        self.frame_bar = QWidget()
         browse = QHBoxLayout(self.frame_bar)
         browse.setContentsMargins(0, 0, 0, 0)
-        browse.addWidget(label("미리볼 프레임", "muted"))
         previous, following = QPushButton("‹"), QPushButton("›")
         for button, title, handler in ((previous, "이전 프레임", self.frame.stepDown),
                                        (following, "다음 프레임", self.frame.stepUp)):
             button.setToolTip(title)
             button.setAccessibleName(title)
-            button.clicked.connect(handler)
+            button.clicked.connect(lambda _checked=False, step=handler: (self.stop_playback(), step()))
         browse.addWidget(previous)
-        browse.addWidget(self.frame)
+        self.play_button = self.tool("미리보기 재생", "play", self.toggle_playback)
+        browse.addWidget(self.play_button)
         browse.addWidget(following)
-        self.frame_total = label("/ 1", "muted")
+        self.frame_total = label("1 / 1", "muted")
         browse.addWidget(self.frame_total)
         browse.addWidget(self.frame_slider, 1)
+        self.frame_slider.sliderPressed.connect(self.stop_playback)
+        self.frame_slider.setToolTip("보여줄 프레임만 바꿉니다. 적용 범위와 체크는 그대로입니다.")
+        self.play_scope = NoWheelCombo()
+        self.play_scope.addItems(["전체 재생", "선택 태그 재생"])
+        self.play_scope.setToolTip("선택 태그 재생은 강조 표시된 행만 반복합니다. 태그 체크와 별개입니다.")
+        self.play_scope.currentIndexChanged.connect(self.play_scope_changed)
+        browse.addWidget(self.play_scope)
         rl.addWidget(self.ranges)
         split.addWidget(left)
         split.addWidget(right)
@@ -769,11 +897,12 @@ class PivotWorkspace(QMainWindow):
         self.ase_sections.setContentsMargins(0, 0, 0, 0)
         options = QWidget()
         self.ase_storage = QWidget()
+        for section in (options, self.ase_storage):
+            section.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         form = self.option_form(options)
         storage = self.option_form(self.ase_storage)
         self.ase_sections.addWidget(options)
         self.ase_sections.addWidget(self.ase_storage)
-        self.ase_sections.addStretch(1)
         self.host_button = QPushButton("Aseprite 경로 선택")
         self.host_button.clicked.connect(self.choose_host)
         self.host_status = label("", "muted")
@@ -791,7 +920,13 @@ class PivotWorkspace(QMainWindow):
         storage.addRow("복사본 접미사", self.ase_suffix)
         self.ase_save = NoWheelCombo()
         self.ase_save.addItems(["복사본 저장", "원본 덮어쓰기"])
-        storage.addRow("저장 방식", self.ase_save)
+        self.pivot_save_only = label("복사본 저장 · 원본 유지", "muted")
+        self.ase_save_choice = QWidget()
+        choice = QVBoxLayout(self.ase_save_choice)
+        choice.setContentsMargins(0, 0, 0, 0)
+        choice.addWidget(self.ase_save)
+        choice.addWidget(self.pivot_save_only)
+        storage.addRow("저장 방식", self.ase_save_choice)
         self.ase_output = QPushButton("저장 폴더 선택")
         self.ase_output.clicked.connect(self.choose_ase_output_folder)
         self.ase_original = QPushButton("각 원본 파일 폴더")
@@ -858,7 +993,8 @@ class PivotWorkspace(QMainWindow):
         if event.type() == QEvent.Type.Show and isinstance(watched, (QMainWindow, QDialog)):
             if watched is self or watched.window() in self.findChildren(QDialog):
                 self.apply_native_theme(watched)
-        if event.type() == QEvent.Type.FocusIn and isinstance(watched, QWidget) and self.isAncestorOf(watched):
+        if (event.type() == QEvent.Type.FocusIn and isinstance(watched, QWidget) and self.isAncestorOf(watched)
+                and event.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason)):
             if watched.toolTip() and not watched.isWindow():
                 QTimer.singleShot(650, watched, lambda: self.show_focus_tip(watched))
         return super().eventFilter(watched, event)
@@ -885,6 +1021,13 @@ class PivotWorkspace(QMainWindow):
 
     def sync_workspace_minimum(self):
         targets = self.compact_inspector and self.options_stack.currentWidget() is self.inspector
+        items = [self.options_layout.itemAt(i) for i in range(self.options_layout.count())]
+        visible_items = [item for item in items if not item.isEmpty()]
+        preferred = (sum(max(item.minimumSize().height(), item.sizeHint().height()) for item in visible_items)
+                     + max(0, len(visible_items) - 1) * self.options_layout.spacing())
+        maximum = 16777215 if targets else preferred
+        if self.options_content.maximumHeight() != maximum:
+            self.options_content.setMaximumHeight(maximum)
         minimum_rows = 4 if targets else 2
         for tree in (self.layers, self.tags):
             minimum = tree.header().sizeHint().height() + minimum_rows * self.row_height(tree) + 2 * tree.frameWidth()
@@ -1006,6 +1149,12 @@ class PivotWorkspace(QMainWindow):
             self.options_stack.setCurrentWidget(page)
             self.layout_timer.start()
         self.arrange_execution_actions()
+        self.options_layout.setStretchFactor(self.options_stack, int(visible))
+        self.options_shell.setAlignment(self.options_content, Qt.AlignmentFlag(0) if visible else Qt.AlignmentFlag.AlignTop)
+        self.options_stack.setSizePolicy(QSizePolicy.Policy.Preferred,
+                                        QSizePolicy.Policy.Expanding if visible else QSizePolicy.Policy.Maximum)
+        self.execution_scope.setVisible(self.width() >= 900)
+        self.refresh_operation_result()
         self.minimum_timer.start()
 
     def show_compact_storage(self, checked):
@@ -1047,15 +1196,17 @@ class PivotWorkspace(QMainWindow):
     def arrange_execution_actions(self):
         inline = (self.compact_inspector and self.options_stack.currentWidget() is self.inspector
                   and not self.files_toggle.isChecked())
-        if self.inline_actions == inline:
+        mode = "inline" if inline else "compact" if self.width() < 900 else "wide"
+        self.batch_section.setVisible(mode == "wide" and self.mode == 1 and self.ase_operation.currentIndex() == 0)
+        if self.action_layout_mode == mode:
             return
-        self.inline_actions = inline
-        if inline:
-            self.secondary_actions.removeWidget(self.batch)
-            self.execution_actions.addWidget(self.batch, 1)
-        else:
+        self.action_layout_mode = mode
+        self.secondary_actions.removeWidget(self.batch)
+        if mode == "compact":
             self.execution_actions.removeWidget(self.batch)
             self.secondary_actions.addWidget(self.batch)
+        else:
+            self.execution_actions.addWidget(self.batch, int(inline))
         self.execution_actions.setStretch(0, int(inline))
         self.execution_actions.setStretch(1, int(inline) * 2)
         self.execution_actions.setDirection(QBoxLayout.Direction.LeftToRight if inline else
@@ -1133,9 +1284,6 @@ class PivotWorkspace(QMainWindow):
         self.inspector.setVisible(mode == 1)
         self.operation_panel.setVisible(mode == 1)
         self.arrange_workspace()
-        if mode == 1 and self.auto_host and not AsepriteEngine.validate_aseprite_path(self.host):
-            self.auto_host = False
-            self.detect_host()
         self.selection_changed()
         if changing and (view := self.mode_views.get(mode)) and view[0] == self.current_path():
             _, fit, scale, pan = view
@@ -1200,6 +1348,8 @@ class PivotWorkspace(QMainWindow):
         count = len(self.checked_paths())
         path = self.current_path()
         self.refresh_file_counts()
+        self.refresh_master_checks()
+        self.refresh_play_controls()
         self.empty_files.setVisible(not widget.count())
         self.active_file.set_text(f"활성 · {widget.currentItem().text()}" if path else "활성 파일 없음")
         self.active_file.setToolTip(path or "")
@@ -1215,8 +1365,9 @@ class PivotWorkspace(QMainWindow):
         if result_path and result_path not in watched and Path(result_path).exists():
             self.result_watcher.addPath(result_path)
         valid = AsepriteEngine.validate_aseprite_path(self.host)
-        self.host_status.setText("Aseprite 경로 확인 · 파일 검사 전" if valid and path not in self.metadata else
-                                 "Aseprite 문서 정보 확인" if valid else "Aseprite 실행 경로 필요")
+        self.host_status.setText("Aseprite 미연결 · 실행 파일을 연결하세요." if not valid else
+                                 "문서 정보를 읽는 중…" if path and path not in self.metadata else "")
+        self.host_status.setVisible(bool(self.host_status.text()))
         self.host_button.setVisible(not valid)
         self.host_button.setEnabled(not self.busy)
         for button, stack, title in ((self.edit_back, self.edit_undo, "편집 실행 취소"),
@@ -1241,7 +1392,8 @@ class PivotWorkspace(QMainWindow):
         overwrite = bool(active and not pivot and active.move_save == "overwrite")
         self.ase_output.setEnabled(not overwrite and not self.busy)
         self.ase_original.setEnabled(not overwrite and not self.busy)
-        destination = "백업 후 각 원본 파일에 저장" if overwrite else self.ase_directory or "각 원본 파일 폴더"
+        destination = ("백업 후 각 원본 파일에 저장" if overwrite else self.ase_directory or
+                       (str(Path(path).parent) if path and pivot else "각 원본 파일 폴더"))
         self.ase_path_label.set_text(destination)
         self.ase_path_label.setToolTip(destination)
         self.ase_output.setText("지정 폴더 변경" if self.ase_directory else "지정 폴더 선택")
@@ -1257,22 +1409,23 @@ class PivotWorkspace(QMainWindow):
         self.ase_invalid.setVisible(bool(reason))
         self.analysis_button.setVisible(self.mode == 1 and pivot)
         self.analysis_button.setEnabled(ready and pivot)
-        self.analysis_button.setText("현재 파일 프레임 분석")
+        self.analysis_button.setText("프레임별 보정 분석")
         self.analysis_button.setToolTip("현재 파일을 읽기 전용으로 정밀 분석")
         self.batch.setVisible(self.mode == 1 and pivot)
-        self.batch.setText(f"일괄 사전 점검 · 체크 {count}개")
+        self.batch.setText(f"일괄 보정 및 저장 · 체크 {count}개")
         self.batch.setToolTip("체크 파일을 점검한 뒤 실제 실행 대상을 확정")
         self.batch.setEnabled(bool(self.mode == 1 and valid and count and not self.busy))
+        self.batch_section.setVisible(self.width() >= 900 and self.mode == 1 and pivot)
         if self.mode == 0:
-            verb = "백업 후 덮어쓰기" if self.png_save.currentIndex() == 2 else "체크 파일 저장"
+            verb = "PNG 백업 후 덮어쓰기" if self.png_save.currentIndex() == 2 else "PNG 복사본 저장"
             self.action.setText(f"{verb} · {count}개")
             self.action.setEnabled(not self.busy and bool(count) and
                                    (self.png_save.currentIndex() != 1 or self.png_directory is not None))
         elif pivot:
-            self.action.setText("현재 파일 피봇 복사본")
+            self.action.setText("피봇 보정 후 복사본 저장")
             self.action.setEnabled(ready)
         else:
-            verb = "백업 후 위치 이동" if overwrite else "체크 파일 위치 이동"
+            verb = "위치 이동 · 백업 후 덮어쓰기" if overwrite else "위치 이동 후 복사본 저장"
             self.action.setText(f"{verb} · {count}개")
             self.action.setEnabled(ready and bool(count))
         danger = (self.mode == 0 and self.png_save.currentIndex() == 2) or (
@@ -1282,6 +1435,16 @@ class PivotWorkspace(QMainWindow):
             self.action.setProperty("role", role)
             self.action.style().unpolish(self.action)
             self.action.style().polish(self.action)
+        extent = ("전체 프레임" if active.scope == "all" else f"체크 태그 {len(active.tags)}개") if active else ""
+        destination = (self.ase_directory or (str(Path(path).parent) if path else "각 원본 파일 폴더")) if not overwrite else "각 원본 파일"
+        text = (f"현재 파일 · {Path(path).name} · 보정 {len(active.editable)}개 · {extent}"
+                if active and path else f"체크 파일 {count}개")
+        if self.mode == 1 and not pivot:
+            text = f"체크 파일 {count}개" + (f" · 현재 파일 설정: 보정 {len(active.editable)}개 · {extent}" if active else "")
+        self.execution_scope.set_text(text)
+        self.execution_scope.setToolTip(f"{text}\n저장: {destination if self.mode == 1 else location}")
+        self.action.setToolTip(f"{text}\n저장: {destination if self.mode == 1 else location}")
+        self.refresh_operation_result()
 
     def open_files(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "작업 파일 추가", "",
@@ -1414,16 +1577,40 @@ class PivotWorkspace(QMainWindow):
         self.ase_directory = None
         self.refresh_controls()
 
+    def should_offer_host(self):
+        return (not self.injected_host and not AsepriteEngine.validate_aseprite_path(self.host)
+                and not self.preferences.get("host_setup"))
+
     def choose_host(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Aseprite 실행 파일", "", "Aseprite (*.exe)")
-        if AsepriteEngine.validate_aseprite_path(path):
-            self.set_host(path)
-            settings, _ = self.settings_store.read()
-            settings["aseprite_path"] = path
-            try:
-                self.settings_store.save(settings)
-            except (OSError, ValueError) as exc:
-                self.set_status(f"현재 세션에만 적용 · 설정 저장 실패: {exc}", "warning")
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Aseprite 연결")
+        dialog.resize(540, 400)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(label("초기 설정 · Aseprite 연결", "heading"))
+        layout.addWidget(label("1. 연결 테스트  →  2. 설정 저장", "section"))
+        card = HostCard(self)
+        layout.addWidget(card)
+        layout.addWidget(label("연결하지 않아도 PNG 작업을 계속할 수 있습니다.", "muted"))
+        later = QPushButton("나중에 설정 / 닫기")
+        later.clicked.connect(dialog.accept)
+        card.saved.connect(lambda: later.setText("작업 시작"))
+        layout.addWidget(later)
+        dialog.finished.connect(card.cancel)
+        dialog.exec()
+        if not AsepriteEngine.validate_aseprite_path(self.host) and not self.preferences.get("host_setup"):
+            self.save_preferences(host_setup="deferred")
+
+    def persist_host(self, path):
+        settings, _ = self.settings_store.read()
+        prefs = {**self.preferences, "host_setup": "complete"}
+        settings.update(aseprite_path=path, qt_workspace=prefs)
+        try:
+            self.settings_store.save(settings)
+        except (OSError, ValueError):
+            return False
+        self.preferences.update(prefs)
+        self.set_host(path)
+        return True
 
     def set_host(self, path):
         self.host = path
@@ -1432,20 +1619,19 @@ class PivotWorkspace(QMainWindow):
         self.exact_preview.clear()
         self.selection_changed()
 
-    def detect_host(self):
-        candidates = [shutil.which("aseprite"), shutil.which("aseprite.exe"),
+    def find_host(self):
+        candidates = [self.host, shutil.which("aseprite"), shutil.which("aseprite.exe"),
                       "C:/Program Files/Aseprite/Aseprite.exe",
                       "C:/Program Files (x86)/Aseprite/Aseprite.exe",
                       "C:/Program Files (x86)/Steam/steamapps/common/Aseprite/Aseprite.exe",
                       "C:/Program Files/Steam/steamapps/common/Aseprite/Aseprite.exe"]
-        path = next((candidate for candidate in candidates if AsepriteEngine.validate_aseprite_path(candidate)), None)
-        if path:
-            self.set_host(path)
-            self.set_status("Aseprite 실행 경로를 찾았습니다.")
-        else:
-            self.set_status("Aseprite 실행 파일을 찾지 못했습니다.", "warning")
+        return next((candidate for candidate in candidates if AsepriteEngine.validate_aseprite_path(candidate)), None)
 
     def populate_metadata(self, metadata):
+        selection = self.tags.currentItem()
+        selected = selection.data(0, ROLE) if selection is not None else None
+        selection_path = getattr(self, "inspected_path", None)
+        self.inspected_path = self.current_path()
         self.updating_controls = True
         try:
             self.layers.clear()
@@ -1453,7 +1639,6 @@ class PivotWorkspace(QMainWindow):
             maximum = max(1, metadata.get("frames", 1)) if metadata else 1
             self.frame.setMaximum(maximum)
             self.frame_slider.setMaximum(maximum)
-            self.frame_total.setText(f"/ {maximum}")
             if metadata is None:
                 return
             path = self.current_path()
@@ -1477,6 +1662,9 @@ class PivotWorkspace(QMainWindow):
                 item.setToolTip(0, tag["name"])
                 item.setCheckState(0, CHECKED if index in state.tags else Qt.CheckState.Unchecked)
             self.frame.setValue(state.frame)
+            self.frame_total.setText(f"{self.frame.value()} / {maximum}")
+            if selected is not None and selection_path == path and selected < self.tags.topLevelItemCount():
+                self.tags.setCurrentItem(self.tags.topLevelItem(selected))
             self.ranges.setCurrentIndex(1 if state.scope == "all" else 0)
             for tree, field in self.inspector_filters.items():
                 self.filter_tree(tree, field.text())
@@ -1501,6 +1689,8 @@ class PivotWorkspace(QMainWindow):
             item.setHidden(not show)
             if show and needle and item.childCount():
                 item.setExpanded(True)
+        if tree is self.tags and not self.updating_controls:
+            self.refresh_play_controls()
 
     def toggle_tree(self, tree, column):
         items = [item for item in self.tree_items(tree)
@@ -1515,6 +1705,18 @@ class PivotWorkspace(QMainWindow):
         finally:
             self.updating_controls = False
         self.layer_changed()
+
+    def refresh_master_checks(self):
+        for tree in (self.layers, self.tags):
+            rows = list(self.tree_items(tree))
+            for col, box in tree.header().boxes.items():
+                eligible = [row for row in rows if row.data(col, Qt.ItemDataRole.CheckStateRole) is not None]
+                checked = sum(row.checkState(col) == CHECKED for row in eligible)
+                total = len(eligible)
+                box.setEnabled(bool(total))
+                box.setCheckState(CHECKED if total and checked == total else
+                                  Qt.CheckState.PartiallyChecked if checked else Qt.CheckState.Unchecked)
+                box.setToolTip(f"{checked}/{total}개 체크. 검색으로 숨긴 행과 접힌 그룹의 항목도 포함합니다.")
 
     def layer_changed(self, *_):
         if self.updating_controls:
@@ -1531,15 +1733,178 @@ class PivotWorkspace(QMainWindow):
             self.ase_changed(previous=before)
 
     def tag_selected(self, item, *_):
+        if not self.updating_controls:
+            self.stop_playback()
         path = self.current_path()
         if item is not None and path in self.metadata and not self.updating_controls:
             self.frame.setValue(self.metadata[path]["tags"][item.data(0, ROLE)]["fromFrame"])
+        if not self.updating_controls:
+            self.refresh_play_controls()
+            if item is None and self.play_scope.currentIndex() == 1:
+                self.set_status("태그 재생: 태그 목록에서 재생할 행을 선택하세요.", "warning")
 
     def frame_changed(self, *_):
+        self.frame_total.setText(f"{self.frame.value()} / {self.frame.maximum()}")
+        if not self.updating_controls:
+            self.stop_playback()
         state = self.ase_options.get(self.current_path()) if self.mode == 1 else None
         if state and not self.updating_controls:
             state.frame = self.frame.value()
             self.invalidate_preview()
+
+    def play_bounds(self):
+        info = self.metadata.get(self.current_path()) if self.mode == 1 else None
+        if not info or self.busy or not AsepriteEngine.validate_aseprite_path(self.host):
+            return None, "프레임 정보 및 Aseprite 연결이 필요합니다."
+        if self.play_scope.currentIndex() == 1:
+            item = self.tags.currentItem()
+            if item is None or item.isHidden():
+                return None, "태그 목록에서 재생할 행을 선택하세요. 체크와 별개입니다."
+            tag = info["tags"][item.data(0, ROLE)]
+            first, last = tag["fromFrame"], tag["toFrame"]
+        else:
+            first, last = 1, info["frames"]
+        if first == last:
+            return None, "선택한 범위는 한 프레임입니다."
+        return (first, last), ""
+
+    def refresh_play_controls(self):
+        bounds, reason = self.play_bounds()
+        self.play_button.setEnabled(bool(bounds) or self.playback is not None)
+        self.play_button.setToolTip("현재 프레임에서 멈춥니다." if self.playback else
+                                    reason or "선택한 재생 범위를 반복합니다.")
+        self.play_button.setAccessibleName("일시정지" if self.playback else "미리보기 재생")
+        if reason and self.play_scope.currentIndex() == 1 and self.mode == 1:
+            self.play_scope.setToolTip(reason)
+        else:
+            self.play_scope.setToolTip("강조된 태그의 프레임만 반복합니다. 보정용 체크와 별개입니다.")
+
+    def play_scope_changed(self, *_):
+        self.stop_playback()
+        self.refresh_play_controls()
+        _, reason = self.play_bounds()
+        if reason and self.mode == 1:
+            self.set_status(reason, "warning")
+
+    def stop_playback(self):
+        if self.playback is None:
+            return
+        self.playback = None
+        self.playback_timer.stop()
+        watched = self.playback_watch.files()
+        if watched:
+            self.playback_watch.removePaths(watched)
+        self.queue.preview = None
+        self.play_button.setProperty("glyph", "play")
+        self.style_tool(self.play_button)
+        self.refresh_play_controls()
+        if self.status.text().startswith(("재생 프레임", "미리보기 재생 중")):
+            self.set_status("미리보기 일시정지")
+
+    def playback_file_changed(self, _path):
+        if self.playback:
+            self.stop_playback()
+            self.invalidate_preview()
+            self.set_status("재생 파일이 바뀌어 일시정지했습니다.", "warning")
+
+    def toggle_playback(self):
+        if self.playback is not None:
+            self.stop_playback()
+            self.request_preview()
+            return
+        bounds, reason = self.play_bounds()
+        if not bounds:
+            self.set_status(reason, "warning")
+            return
+        path = self.current_path()
+        try:
+            source = stamp(path)
+        except OSError:
+            self.set_status("재생할 파일을 열 수 없습니다.", "warning")
+            return
+        self.generation += 1
+        self.preview_timer.stop()
+        self.queue.preview = None
+        info = self.metadata[path]
+        output, signature = self.outputs.get(path, (None, None)) if self.result_view else (None, None)
+        self.playback = dict(bounds=bounds, path=path, host=self.host, stamp=source, info=info,
+                             state=deepcopy(self.ase_options[path]), pivot=self.ase_operation.currentIndex() == 0,
+                             exact=self.exact_preview.get(path, {}).copy() if self.ase_operation.currentIndex() == 0 else {},
+                             output=output, signature=signature, current=None, waiting=None, pending=False,
+                             active={}, following={}, slow=False)
+        self.playback_watch.addPaths([path, output] if output else [path])
+        self.play_button.setProperty("glyph", "pause")
+        self.style_tool(self.play_button)
+        self.refresh_play_controls()
+        frame = self.frame.value()
+        self.show_playback_frame(frame if bounds[0] <= frame <= bounds[1] else bounds[0])
+
+    def advance_playback(self):
+        if ctx := self.playback:
+            start, end = ctx["bounds"]
+            current = ctx["current"]
+            self.show_playback_frame(start if current == end else current + 1)
+
+    def show_playback_frame(self, frame):
+        ctx = self.playback
+        if frame not in ctx["active"] and frame in ctx["following"]:
+            ctx["active"], ctx["following"] = ctx["following"], {}
+        if frame not in ctx["active"]:
+            ctx["waiting"] = frame
+            ctx["slow"] |= ctx["current"] is not None
+            self.set_status("재생 프레임 읽는 중 · 마지막 완성 프레임 유지", "warning")
+            self.load_playback_block(frame)
+            return
+        ctx["waiting"] = None
+        ctx["current"] = frame
+        for widget in (self.frame, self.frame_slider):
+            widget.blockSignals(True)
+            widget.setValue(frame)
+            widget.blockSignals(False)
+        self.frame_total.setText(f"{frame} / {ctx['info']['frames']}")
+        self.ase_options[ctx["path"]].frame = frame
+        for canvas, img in zip(self.canvases, ctx["active"][frame]):
+            canvas.set_image(qimage(img))
+        self.image_labels[1].setText("저장된 결과" if ctx["output"] else "보정 예상")
+        delay = duration_ms(ctx["info"], frame)
+        reported = ctx["info"].get("durations_ms", [])
+        timing = f"{delay} ms" if frame <= len(reported) and reported[frame - 1] else "100 ms · 기본 속도"
+        self.preview_text.setText(f"F{frame}/{ctx['info']['frames']} · {timing}" +
+                                  (" · 읽기 지연으로 재생 대기 발생" if ctx["slow"] else ""))
+        if self.status.text().startswith("재생 프레임 읽는 중"):
+            self.set_status("미리보기 재생 중")
+        self.playback_timer.start(delay)
+        end = max(ctx["active"])
+        next_block = ctx["bounds"][0] if end == ctx["bounds"][1] else end + 1
+        if end - frame <= 4 and next_block not in ctx["active"] and next_block not in ctx["following"]:
+            self.load_playback_block(next_block)
+
+    def load_playback_block(self, first):
+        ctx = self.playback
+        if ctx["pending"]:
+            return
+        ctx["pending"] = True
+        info = ctx["info"]
+        last = min(ctx["bounds"][1], first + block_length(info["width"], info["height"]) - 1)
+
+        def work():
+            return read_frame_pairs(ctx["host"], ctx["path"], first, last, info, ctx["state"],
+                                    ctx["pivot"], ctx["exact"], ctx["output"], ctx["signature"], ctx["stamp"])
+
+        def complete(pairs, error):
+            if self.playback is not ctx:
+                return
+            ctx["pending"] = False
+            if error:
+                self.stop_playback()
+                self.set_status(f"미리보기 재생 중단 · {error}", "warning")
+                event("qt.playback", "failed", code=type(error).__name__)
+                return
+            ctx["following"] = pairs
+            if ctx["waiting"] is not None:
+                self.show_playback_frame(ctx["waiting"])
+
+        self.queue.submit("preview", work, complete)
 
     def ase_controls(self, *_):
         state = self.ase_options.get(self.current_path()) if self.mode == 1 else None
@@ -1548,6 +1913,8 @@ class PivotWorkspace(QMainWindow):
         try:
             self.axis.setEnabled(pivot)
             self.ase_save.setEnabled(not pivot)
+            self.ase_save.setVisible(not pivot)
+            self.pivot_save_only.setVisible(pivot)
             self.offset_hint.setText("피봇 오프셋 · +세로는 위" if pivot else "이동 거리 · +세로는 아래")
             self.ase_x.setValue((state.pivot_x if pivot else state.move_x) if state else 0)
             self.ase_y.setValue((state.pivot_y if pivot else state.move_y) if state else 0)
@@ -1651,9 +2018,6 @@ class PivotWorkspace(QMainWindow):
     def record_edit(self, title, mode, before, *, merge=None):
         docs = self.ase_options if mode else self.png_documents
         after = {path: deepcopy(docs[path]) for path in before}
-        if mode:
-            for path in before:
-                before[path].visible = after[path].visible
         if before != after:
             now = monotonic()
             if (merge is not None and self.last_edit and merge is self.last_edit[0]
@@ -1683,7 +2047,7 @@ class PivotWorkspace(QMainWindow):
             for path in paths:
                 value = deepcopy((after if redo else before)[path])
                 if mode:
-                    value.frame, value.visible = docs[path].frame, docs[path].visible
+                    value.frame = docs[path].frame
                 docs[path] = value
                 self.outputs.pop(path, None)
                 self.exact_preview.pop(path, None)
@@ -1712,6 +2076,7 @@ class PivotWorkspace(QMainWindow):
     def invalidate_preview(self, *_):
         if self.updating_controls or self.queue.closed:
             return
+        self.stop_playback()
         self.generation += 1
         self.queue.preview = None
         for canvas in self.canvases:
@@ -1799,7 +2164,7 @@ class PivotWorkspace(QMainWindow):
                     self.reset_result()
                     self.refresh_controls()
                     self.image_labels[1].setText("보정 예상")
-                self.preview_text.setText(f"미리보기 실패 · {error}")
+                self.preview_text.setText(f"{'저장본 다시 읽기 실패' if output else '미리보기 실패'} · {error}")
                 event("qt.preview", "failed", code=type(error).__name__)
                 return
             before, after, info, detail = result
@@ -1813,7 +2178,7 @@ class PivotWorkspace(QMainWindow):
                 if output:
                     self.reset_result()
                     self.image_labels[1].setText("보정 예상")
-                self.preview_text.setText(f"미리보기 실패 · {detail}")
+                self.preview_text.setText(f"{'저장본 다시 읽기 실패' if output else '미리보기 실패'} · {detail}")
                 return
             if output:
                 self.image_labels[1].setText("저장된 결과")
@@ -1846,6 +2211,7 @@ class PivotWorkspace(QMainWindow):
         if mode == 2 and not self.confirm("원본 덮어쓰기",
                 f"PNG {scope}\n이 원본을 백업한 뒤 덮어쓸까요?{warning}"):
             event("qt.png.batch", "cancelled")
+            self.publish_result("저장 취소", "아무 파일도 저장하지 않았습니다.")
             return
         directory = self.png_directory if mode == 1 else None
         epoch = self.settings_epoch
@@ -1858,10 +2224,16 @@ class PivotWorkspace(QMainWindow):
             totals = {status: 0 for status in ("saved", "unchanged", "failed", "partial")}
             retained = self.retained_for_action()
             unrecorded = 0
+            files, failures = [], []
             for path, data, result in results:
-                totals[result.status] += 1
+                output_exists = result.output_path and result.output_path.is_file()
+                status = "failed" if result.output_path and not output_exists else result.status
+                totals[status] += 1
+                if status in ("failed", "partial"):
+                    failures.append(f"{Path(path).name} · {result.error or '저장 경로에서 결과를 찾지 못했습니다.'}")
                 self.history.append(f"{Path(path).name} · {result.status} · {result.output_path or result.error}")
-                if result.output_path:
+                if output_exists:
+                    files.append((path, str(result.output_path)))
                     if path in renamed or Path(result.output_path) not in retained:
                         unrecorded += 1
                         reason = "원본 이름 변경" if path in renamed else "파일 이력 한도"
@@ -1878,9 +2250,18 @@ class PivotWorkspace(QMainWindow):
                             (f' · 부분 성공 {totals["partial"]}개' if totals["partial"] else "") +
                             (f" · 파일 이력 미기록 {unrecorded}개" if unrecorded else ""),
                             "warning" if totals["failed"] or totals["partial"] or unrecorded else "success")
+            title = ("일부 파일만 저장" if files and failures else "저장하지 못했습니다" if failures else
+                     "저장 완료" if files else "변경 없음")
+            detail = "원본 유지" if mode != 2 else "덮어쓰기 · 원본 백업 확인"
+            if failures:
+                detail = ("복사 저장은 원본을 변경하지 않습니다." if mode != 2 else
+                          "덮어쓰기 결과와 백업을 작업 기록에서 확인하세요.") + "\n" + "\n".join(failures)
+            self.publish_result(title, f"{self.status.text()}\n{detail}", files,
+                                "warning" if failures or unrecorded else "success" if files else "")
             self.refresh_controls()
             self.invalidate_preview()
 
+        self.begin_result("PNG 저장 중…", scope)
         self.start_action("PNG 저장 중…", work, complete)
 
     def update_png_path(self, before, after):
@@ -1964,14 +2345,17 @@ class PivotWorkspace(QMainWindow):
             if state.move_save == "overwrite" and not self.confirm("원본 덮어쓰기",
                     f"Aseprite {scope}\n이 원본을 백업한 뒤 덮어쓸까요?" + self.large_backup_warning(paths)):
                 event("qt.ase.move", "cancelled")
+                self.publish_result("저장 취소", "아무 파일도 저장하지 않았습니다.")
                 return
             destination = ("각 원본 파일 · 백업 후 덮어쓰기" if state.move_save == "overwrite" else
                            self.ase_directory or "각 원본 파일 폴더")
             if not self.confirm("이미지 위치 이동 범위",
                     f"{scope}\n현재 파일의 이동 옵션·레이어·프레임 범위를 적용할까요?\n저장: {destination}"):
+                self.publish_result("저장 취소", "아무 파일도 저장하지 않았습니다.")
                 return
             suffix = suffix_pattern(state.move_suffix, "_move", state.move_x, state.move_y)
             directory = self.ase_directory if state.move_save == "copy" else None
+            self.begin_result("이미지 위치 이동 중…", scope)
             self.start_action("이미지 위치 이동 중…",
                               lambda: engine.run_aseprite_layer_move(paths, state.move_x, state.move_y,
                                                                      *args, state.move_save, suffix,
@@ -1985,6 +2369,7 @@ class PivotWorkspace(QMainWindow):
             opts["suffix"] = suffix_pattern(state.pivot_suffix, "_pivot", state.pivot_x, state.pivot_y)
             opts["output_dir"] = self.ase_directory
             opts["history"] = self.file_history
+            self.begin_result("피봇 복사본 저장 중…", Path(path).name)
             self.start_action("피봇 복사본 생성 중…",
                               lambda: engine.run_aseprite_pivot_apply_copy(path, *args, **opts),
                               lambda result: self.finish_ase_results([(path, result)], epoch, "피봇 복사본",
@@ -2163,6 +2548,7 @@ class PivotWorkspace(QMainWindow):
             if not items:
                 event("qt.ase.batch", "cancelled")
                 self.set_status("배치 사전 점검 취소")
+                self.publish_result("일괄 저장 취소", "아무 파일도 저장하지 않았습니다.")
                 return
             for path, _, _, notes, error in denied:
                 self.history.append(f"{Path(path).name} · 제외 · {error or '; '.join(notes)}")
@@ -2189,6 +2575,7 @@ class PivotWorkspace(QMainWindow):
                                    [r["output_path"] for _, r in results if r.get("output_path")])
                 self.batch_report.show()
 
+            self.begin_result("일괄 피봇 복사본 저장 중…", f"확정 {len(items)}개")
             self.start_action(f"일괄 피봇 복사본 · 확정 {len(items)}개 처리 중…", work, complete)
 
         self.start_action("체크 파일 사전 점검 중…", lambda: plan_pivot(engine, entries, fallback), choose)
@@ -2225,10 +2612,12 @@ class PivotWorkspace(QMainWindow):
     def finish_ase_results(self, results, epoch, operation, *, show_saved=False, excluded=0, overwrite=False):
         success, clipped, failure, unrecorded = 0, 0, 0, 0
         retained = self.retained_for_action()
+        files, failures = [], []
         for path, result in results:
             output = result.get("output_path")
-            if result.get("ok"):
+            if result.get("ok") and output and Path(output).is_file():
                 success += 1
+                files.append((path, output))
                 if output:
                     self.add_output(output)
                     if Path(output) not in retained:
@@ -2246,20 +2635,30 @@ class PivotWorkspace(QMainWindow):
                         self.outputs[path] = (output, signature)
             elif result.get("clipped_blocked"):
                 clipped += 1
+                failures.append(f"{Path(path).name} · {result.get('error') or '잘림 위험으로 저장을 차단했습니다.'} "
+                                f"· 프레임 {result.get('clipped_frames', [])}")
                 self.history.append(f"{Path(path).name} · 클리핑 차단 · {result.get('clipped_frames', [])}")
             else:
                 failure += 1
+                failures.append(f"{Path(path).name} · {result.get('error') or '저장 경로에서 결과를 찾지 못했습니다.'}")
                 self.history.append(f"{Path(path).name} · {result.get('error', '실패')}")
         self.set_status(f"{operation} · 저장 {success}개 · 클리핑 {clipped}개 · 실패 {failure}개"
                         + (f" · 제외 {excluded}개" if excluded else "")
                         + (f" · 파일 이력 미기록 {unrecorded}개" if unrecorded else ""),
                         "warning" if clipped or failure or unrecorded else "success")
+        title = ("일부 파일만 저장" if files and failures else "저장하지 못했습니다" if failures else
+                 "저장 완료" if overwrite else "복사본 저장 완료")
+        protection = ("덮어쓰기 · 백업과 파일별 결과는 작업 기록에서 확인" if overwrite else "원본 유지")
+        self.publish_result(title, "\n".join((self.status.text(), protection, *failures)), files,
+                            "warning" if failures or unrecorded else "success")
         self.refresh_controls()
-        if self.mode == 1 and show_saved and self.current_path() in self.outputs:
+        if (self.mode == 1 and show_saved and self.current_path() in self.outputs
+                and any(source == self.current_path() for source, _ in files)):
             self.result_button.setChecked(True)
         self.invalidate_preview()
 
     def start_action(self, message, work, complete):
+        self.stop_playback()
         self.history_checkpoint = self.file_history.serial
         self.busy = True
         self.set_status(message)
@@ -2269,6 +2668,8 @@ class PivotWorkspace(QMainWindow):
             self.busy = False
             self.refresh_controls()
             if error:
+                if self.pending_result:
+                    self.publish_result("저장하지 못했습니다", str(error), state="warning")
                 self.set_status("작업 실패 · 작업 기록을 확인하세요.", "error")
                 self.history.append(str(error))
                 event("qt.action", "failed", code=type(error).__name__)
@@ -2276,6 +2677,114 @@ class PivotWorkspace(QMainWindow):
                 complete(result)
 
         self.queue.submit("action", work, done)
+
+    def begin_result(self, title, detail):
+        self.publish_result(title, detail)
+        self.pending_result = True
+        self.result_context = (self.mode, self.current_path(), self.settings_epoch)
+
+    def publish_result(self, title, detail, files=(), state=""):
+        context = self.result_context if self.pending_result else (self.mode, self.current_path(), self.settings_epoch)
+        self.pending_result = False
+        self.operation_result = (title, detail, tuple(files), state, context)
+        self.refresh_operation_result()
+
+    def refresh_operation_result(self):
+        if not hasattr(self, "latest_details"):
+            return
+        record = self.operation_result
+        wide = self.width() >= 900 and self.height() >= 750
+        self.latest_details.setVisible(bool(record) and not wide)
+        self.result_panel.setVisible(bool(record) and wide)
+        if not record:
+            return
+        title, detail, files, state, context = record
+        current = context == (self.mode, self.current_path(), self.settings_epoch)
+        self.result_headline.setText(title if current else f"이전 작업 · {title}")
+        self.result_headline.setProperty("state", state)
+        self.result_headline.style().unpolish(self.result_headline)
+        self.result_headline.style().polish(self.result_headline)
+        path_text = files[0][1] if files else ""
+        self.result_path.set_text(path_text)
+        self.result_path.setToolTip(path_text)
+        self.result_path.setVisible(bool(path_text))
+        lines = detail.splitlines()
+        self.result_detail.set_text(lines[-1] if lines else "")
+        self.result_detail.setToolTip(detail)
+        self.latest_folder.setEnabled(bool(files))
+        result = self.outputs.get(self.current_path())
+        self.latest_view.setEnabled(bool(result and any(output == result[0] for _, output in files)))
+
+    def open_latest_output(self):
+        files = self.operation_result[2] if self.operation_result else ()
+        folders = sorted({str(Path(output).parent) for _, output in files})
+        if folders:
+            folder, ok = (folders[0], True) if len(folders) == 1 else QInputDialog.getItem(
+                self, "이번 작업 저장 폴더", "열 폴더", folders, editable=False)
+            if ok:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+
+    def view_latest_output(self):
+        if self.latest_view.isEnabled():
+            self.result_button.setChecked(True)
+
+    def show_operation_result(self):
+        if not self.operation_result:
+            return
+        title, detail, files, _, _ = self.operation_result
+        dialog = QDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.resize(590, 300)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QPlainTextEdit("\n".join((detail, *(out for _, out in files))), readOnly=True))
+        buttons = QHBoxLayout()
+        folder = QPushButton("이번 저장 폴더 열기", enabled=bool(files))
+        folder.clicked.connect(self.open_latest_output)
+        view = QPushButton("저장된 결과 보기", enabled=self.latest_view.isEnabled())
+        view.clicked.connect(lambda: (self.view_latest_output(), dialog.accept()))
+        close = QPushButton("닫기")
+        close.clicked.connect(dialog.accept)
+        for button in (folder, view, close):
+            buttons.addWidget(button)
+        layout.addLayout(buttons)
+        dialog.exec()
+
+    def add_tooltips(self):
+        tips = (
+            (self.file_search, "이름으로 작업 파일 목록만 좁힙니다. 숨긴 체크 파일도 일괄 실행에 포함됩니다."),
+            (self.add_button, "작업 목록에 원본을 등록합니다. 파일은 복사하거나 변경하지 않습니다."),
+            (self.remove_button, "현재 행을 목록에서 제거합니다. 디스크의 원본은 삭제하지 않습니다."),
+            (self.lists[0], "선택한 행은 설정 편집, 체크한 행은 저장 대상입니다."),
+            (self.lists[1], "현재 행은 분석·단일 피봇, 체크한 행은 일괄 작업 대상입니다."),
+            (self.layers, "보기 체크는 화면에만, 보정 체크는 실제 처리에 적용합니다."),
+            (self.tags, "행을 선택하면 첫 프레임으로 이동합니다. 체크는 태그 적용 범위에만 사용합니다."),
+            (self.ranges, "실제 실행에 적용할 프레임 범위를 정합니다. 미리보기 재생과는 별개입니다."),
+            (self.ase_x, "픽셀 단위입니다. 위치 이동은 양수가 오른쪽이며, 피봇에서는 기준점의 가로 오프셋입니다."),
+            (self.ase_y, "픽셀 단위입니다. 양수는 피봇 오프셋에서는 위, 위치 이동에서는 아래입니다."),
+            (self.axis, "선택한 방향만 목표 피봇에 맞춥니다. 꺼진 방향의 위치는 바꾸지 않습니다."),
+            (self.ase_suffix, "복사본 이름 끝에 붙습니다. {dx}, {dy}는 현재 입력값으로 바뀝니다."),
+            (self.ase_save, "위치 이동을 복사본으로 저장하거나 백업 후에만 원본을 덮어씁니다."),
+            (self.png_save, "체크 PNG를 원본 폴더 또는 지정 폴더에 저장하거나 백업 후 덮어씁니다."),
+            (self.png_x, "픽셀 단위입니다. 양수는 오른쪽으로 보정합니다."),
+            (self.png_y, "픽셀 단위입니다. 양수는 위쪽으로 보정합니다."),
+            (self.png_center, "보이는 픽셀의 가로 중심을 기준으로 맞춥니다."),
+            (self.png_trim, "좌우의 불필요한 투명 여백을 줄입니다."),
+            (self.png_flip_h, "보정에 사용할 PNG를 좌우로 뒤집습니다."),
+            (self.png_flip_v, "보정에 사용할 PNG를 상하로 뒤집습니다."),
+            (self.png_rotate, "선택한 각도로 이미지를 회전시킵니다."),
+            (self.png_order, "뒤집기와 회전을 피봇 보정 전 또는 후에 적용할지 정합니다."),
+            (self.output_button, "PNG 복사본을 모을 폴더를 선택합니다. 취소하면 기존 경로를 유지합니다."),
+            (self.ase_output, "복사본을 모을 폴더를 지정합니다. 폴더 선택을 취소하면 기존 경로를 유지합니다."),
+            (self.ase_original, "복사본을 각 원본 파일과 같은 폴더에 저장합니다."),
+            (self.host_button, "실행 파일 경로를 선택하고 CLI 연결을 확인합니다. PNG는 연결 없이 사용할 수 있습니다."),
+            (self.file_history_button, "현재 세션에서 실제 저장 파일 한 개를 되돌리거나 다시 실행합니다. 편집 이력과 별개입니다."),
+        )
+        for widget, tip in tips:
+            widget.setToolTip(tip)
+            widget.setAccessibleDescription(tip)
+        for i, button in enumerate(self.zoom_buttons.buttons()):
+            button.setToolTip("두 전체 캔버스를 같은 배율로 맞춥니다." if i == 0 else
+                              f"원본 픽셀 기준 {i}×로 두 화면을 확대합니다. 드래그로 이동할 수 있습니다.")
 
     def set_status(self, text, state=""):
         self.status.setText(text)
@@ -2442,14 +2951,27 @@ class PivotWorkspace(QMainWindow):
         if choice:
             self.change_saved_file(redo=choice == 2)
 
+    def change_opacity(self, value):
+        self.opacity_caption.setText(f"{value}%")
+        self.setWindowOpacity(value / 100)
+        if not self.opacity.isSliderDown():
+            self.opacity_timer.start()
+
+    def save_opacity(self):
+        self.opacity_timer.stop()
+        if self.opacity.value() != self.preferences.get("opacity", 100):
+            self.save_preferences(opacity=self.opacity.value())
+
     def save_preferences(self, **values):
-        self.preferences.update(values)
+        updated = {**self.preferences, **values}
         settings, _ = self.settings_store.read()
-        settings["qt_workspace"] = self.preferences
+        settings["qt_workspace"] = updated
         try:
             self.settings_store.save(settings)
         except (OSError, ValueError):
             self.set_status("현재 세션에만 적용 · 설정을 저장하지 못했습니다.", "warning")
+        else:
+            self.preferences.update(updated)
 
     def show_settings(self):
         dialog = QDialog(self)
@@ -2465,64 +2987,12 @@ class PivotWorkspace(QMainWindow):
         connection, layout, storage, diagnostics = forms
         dark = QCheckBox("다크 모드", checked=self.dark_theme)
         top = QCheckBox("항상 위", checked=bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint))
-        opacity = QSlider(Qt.Orientation.Horizontal, minimum=30, maximum=100,
-                          value=round(self.windowOpacity() * 100))
         dark.toggled.connect(self.set_theme)
-        opacity.valueChanged.connect(lambda value: self.setWindowOpacity(value / 100))
         layout.addRow(dark)
         layout.addRow(top)
-        layout.addRow("창 불투명도", opacity)
-        path_label = ElidedLabel()
-        path_label.setTextFormat(Qt.TextFormat.PlainText)
-        path_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        state = label("")
-        state.setWordWrap(True)
-        connection.addRow("실행 경로", path_label)
-        connection.addRow("연결 상태", state)
-        test = QPushButton("연결 테스트")
-
-        def update_connection():
-            path_label.set_text(self.host or "경로 없음")
-            path_label.setToolTip(self.host or "")
-            present = AsepriteEngine.validate_aseprite_path(self.host)
-            state.setText(self.host_probe or ("경로 확인 · 실행 미확인" if present else "유효한 실행 경로 없음"))
-            test.setEnabled(present and not self.busy)
-
-        def discover(handler):
-            handler()
-            update_connection()
-
-        def probe():
-            host = self.host
-            self.host_probe = "연결 테스트 중…"
-            self.start_action("Aseprite 연결 테스트 중…",
-                              lambda: AsepriteEngine(host, timeout=10).run_aseprite_cli(["--version"]),
-                              lambda result: finish_probe(host, result))
-            update_connection()
-
-        def finish_probe(host, result):
-            if host != self.host:
-                if dialog.isVisible():
-                    update_connection()
-                return
-            ok, output = result
-            version = output.splitlines()[0][:100] if output.strip() else ""
-            stamp = datetime.now().strftime("%H:%M:%S")
-            self.host_probe = (f"실행 확인 · {version or '버전 미표시'} · {stamp}" if ok else
-                               f"실행 실패 · {stamp} · 경로와 Aseprite 설치를 확인하세요.")
-            self.set_status(self.host_probe, "success" if ok else "warning")
-            if dialog.isVisible():
-                update_connection()
-
-        detect = QPushButton("Aseprite 경로 자동 찾기")
-        detect.clicked.connect(lambda: discover(self.detect_host))
-        connection.addRow(detect)
-        choose = QPushButton("Aseprite 경로 선택")
-        choose.clicked.connect(lambda: discover(self.choose_host))
-        connection.addRow(choose)
-        test.clicked.connect(probe)
-        connection.addRow(test)
-        update_connection()
+        card = HostCard(self)
+        connection.addRow(card)
+        dialog.finished.connect(card.cancel)
         png_folder = QPushButton("PNG 지정 폴더 선택")
         png_folder.clicked.connect(self.choose_output_folder)
         ase_folder = QPushButton("Aseprite 지정 폴더 선택")
@@ -2543,7 +3013,7 @@ class PivotWorkspace(QMainWindow):
         outer.addWidget(done)
         dialog.resize(540, 350)
         dialog.exec()
-        self.save_preferences(dark=self.dark_theme, top=top.isChecked(), opacity=opacity.value(),
+        self.save_preferences(dark=self.dark_theme, top=top.isChecked(), opacity=self.opacity.value(),
                               png_directory=self.png_directory, png_collect=collect.isChecked(),
                               ase_directory=self.ase_directory)
         if bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint) != top.isChecked():
@@ -2609,6 +3079,8 @@ class PivotWorkspace(QMainWindow):
             self.set_status("처리 완료 후 창을 닫을 수 있습니다.", "warning")
             event_.ignore()
             return
+        self.stop_playback()
+        self.save_opacity()
         self.preview_timer.stop()
         self.poll_timer.stop()
         QApplication.instance().removeEventFilter(self)
@@ -2624,8 +3096,8 @@ def main():
     event("qt.start", "ok")
     window = PivotWorkspace()
     window.show()
-    if not window.preferences.get("onboarding_seen") and window.settings_store.read()[1] == "missing":
-        QTimer.singleShot(0, window, lambda: window.show_help(onboarding=True))
+    if window.should_offer_host():
+        QTimer.singleShot(0, window, window.choose_host)
     code = app.exec()
     event("qt.exit", "ok", exit_code=code)
     return code
