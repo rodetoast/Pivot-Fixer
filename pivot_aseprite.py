@@ -28,6 +28,14 @@ def remove_temporary(path):
         event("ase.cleanup", "failed", code="TEMP_REMOVE")
 
 
+def ase_save_target(source, suffix, *, output_dir=None, overwrite=False):
+    source = Path(source).absolute()
+    if overwrite:
+        return source
+    target = source.with_name(safe_filename(f"{source.stem}{suffix}{source.suffix}"))
+    return Path(output_dir).absolute() / target.name if output_dir is not None else target
+
+
 class AsepriteEngine:
     def __init__(self, exe_path, *, timeout=60):
         self.exe_path = os.fspath(exe_path) if exe_path else ""
@@ -906,9 +914,7 @@ write_result(result)
         source = Path(path).absolute()
         started = monotonic()
         try:
-            target = source.with_name(safe_filename(f"{source.stem}{suffix.strip() or '_pivot'}{source.suffix}"))
-            if output_dir is not None:
-                target = Path(output_dir).absolute() / target.name
+            target = ase_save_target(source, suffix.strip() or "_pivot", output_dir=output_dir)
             before = fingerprint(source)
             with staged_output(target) as staged:
                 result = self._apply_pivot_to_stage(str(source), target_layer_paths, target_frame_mode,
@@ -1098,10 +1104,7 @@ end
             overwrite = save_mode == "overwrite"
             if overwrite and source.is_symlink():
                 raise OSError("Cannot overwrite a symbolic link")
-            target = source if overwrite else source.with_name(
-                safe_filename(f"{source.stem}{suffix}{source.suffix}"))
-            if not overwrite and output_dir is not None:
-                target = Path(output_dir).absolute() / target.name
+            target = ase_save_target(source, suffix, output_dir=output_dir, overwrite=overwrite)
             before = fingerprint(source)
             with staged_output(target) as staged:
                 ok, log = self.run_aseprite_cli(

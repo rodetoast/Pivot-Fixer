@@ -38,12 +38,24 @@ def publish_new(staged, target):
         os.link(staged, target)
 
 
-def publish_copy(staged, target, *, forbidden=None):
+def copy_candidates(target, forbidden=None):
     target = Path(target)
     for index in range(10000):
         candidate = target if not index else target.with_name(f"{target.stem}_{index:03d}{target.suffix}")
-        if forbidden is not None and same_path(candidate, forbidden):
-            continue
+        if forbidden is None or not same_path(candidate, forbidden):
+            yield candidate
+
+
+def planned_copy(target, *, forbidden):
+    """Read the current collision state without creating or reserving a file."""
+    for candidate in copy_candidates(target, forbidden):
+        if not os.path.lexists(candidate):
+            return candidate
+    raise FileExistsError("No unique output name available")
+
+
+def publish_copy(staged, target, *, forbidden=None):
+    for candidate in copy_candidates(target, forbidden):
         try:
             publish_new(staged, candidate)
             return candidate

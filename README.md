@@ -2,9 +2,9 @@
 
 이 저장소는 **[rodetoast/Pivot-Fixer](https://github.com/rodetoast/Pivot-Fixer)**로 공식 이전됐습니다. 기존 main 코드·Git 이력은 유지합니다.
 
-**최신 개발 소스와 기획/검증 기록은 [codex/migration-checkpoint-20261117](https://github.com/rodetoast/Pivot-Fixer/tree/codex/migration-checkpoint-20261117)에 있습니다.** 새 Codex 세션은 [개발 브랜치의 AGENTS](https://github.com/rodetoast/Pivot-Fixer/blob/codex/migration-checkpoint-20261117/AGENTS.md)를 먼저 읽고 해당 브랜치와 실제 Git 상태를 확인하세요. 기존 대화가 새 주소를 자동 인식한다고 가정하지 않습니다.
+**현행 Qt 개발은 [codex/pivot-fixer-engine](https://github.com/rodetoast/Pivot-Fixer/tree/codex/pivot-fixer-engine)입니다.** [AGENTS](AGENTS.md)와 [프로젝트 상태](docs/PROJECT_STATUS.md)를 확인하세요. 기존 보존 자료는 [migration-checkpoint](https://github.com/rodetoast/Pivot-Fixer/tree/codex/migration-checkpoint-20261117)에 있습니다.
 
-소스 보존과 제품 Release 공개는 별개이며 기존 배포/업데이트 채널은 변경하지 않았습니다. 아래 README는 기존 main의 기록입니다.
+운영은 v0.3.3입니다. 아래 사용 설명은 기존 Tkinter 동작을 기록합니다. 개발 Qt의 파일 이력은 현재 세션 50개·64 MiB 내에서 검증된 복사본과 동일 경로 덮어쓰기를 한 파일씩 처리합니다. PNG 이름 변경을 수반한 덮어쓰기는 파일 이력에서 제외합니다. 파일 이력은 Ctrl+Z의 옵션 편집 취소와 별개입니다.
 
 ---
 

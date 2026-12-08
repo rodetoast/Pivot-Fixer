@@ -113,6 +113,16 @@ class PngResult:
     error: str = ""
 
 
+def png_save_target(source, target_name, *, output_dir=None, overwrite=False):
+    source = Path(source).absolute()
+    safe_filename(target_name)
+    directory = source.parent if overwrite or output_dir is None else Path(output_dir).absolute()
+    target = directory / target_name
+    if not overwrite and target_name == source.name:
+        return target.with_name(f"{target.stem}_pivotfix.png")
+    return target
+
+
 def save_png(source, target_name, options, *, output_dir=None, overwrite=False, history=None):
     source = Path(source).absolute()
     backup = None
@@ -125,13 +135,9 @@ def save_png(source, target_name, options, *, output_dir=None, overwrite=False, 
         return PngResult(status, output, backup, created, error)
 
     try:
-        safe_filename(target_name)
+        target = png_save_target(source, target_name, output_dir=output_dir, overwrite=overwrite)
         if overwrite and source.is_symlink():
             raise OSError("Cannot overwrite a symbolic link")
-        directory = source.parent if overwrite or output_dir is None else Path(output_dir).absolute()
-        target = directory / target_name
-        if not overwrite and target_name == source.name:
-            target = target.with_name(f"{target.stem}_pivotfix.png")
         signature = fingerprint(source)
         with Image.open(source) as image, process_image(image, options) as result:
             if target_name == source.name and result.size == image.size:

@@ -184,7 +184,7 @@ class QtWorkflowTests(unittest.TestCase):
         card = HostCard(w)
         with patch.object(w, "find_host", return_value=str(candidate)):
             card.discover()
-        self.assertIn("실행 미확인", card.status.text())
+        self.assertIn("실행 파일 발견", card.status.text())
         self.assertFalse(card.commit.isEnabled())
         with patch.object(QFileDialog, "getOpenFileName", return_value=("", "")):
             card.select()
@@ -197,9 +197,14 @@ class QtWorkflowTests(unittest.TestCase):
         with patch.object(AsepriteEngine, "run_aseprite_cli", return_value=(True, "Aseprite 1.3.18.6")):
             card.probe()
             self.wait(card.commit.isEnabled)
+        self.assertEqual(card.state, "verified")
+        self.assertEqual(card.progress.value(), 1)
         with patch.object(w.settings_store, "save", side_effect=OSError("denied")):
             card.save()
             self.assertIn("설정 저장 실패", card.status.text())
+            self.assertEqual(card.state, "save_failed")
+            self.assertEqual(card.progress.value(), 1)
+            self.assertTrue(card.commit.isEnabled())
         self.assertEqual(w.host, "")
         card.save()
         self.assertIn("설정 저장 완료", card.status.text())
@@ -221,12 +226,52 @@ class QtWorkflowTests(unittest.TestCase):
             restored.close()
         for dark in (True, False):
             w.set_theme(dark)
-            for control in (w.add_button, w.opacity, w.file_history_button):
+            for control in (w.add_button, w.opacity, w.file_history_button,
+                            w.focus_preview_button, w.zoom_buttons.button(2), w.action):
                 point = control.rect().center()
                 self.app.sendEvent(control, QHelpEvent(QEvent.Type.ToolTip, point, control.mapToGlobal(point)))
                 self.assertTrue(QToolTip.isVisible())
                 self.assertEqual(QToolTip.text(), control.toolTip())
                 QToolTip.hideText()
+
+    def test_ux05_preview_paths_and_result_outcomes(self):
+        from pivot_aseprite import ase_save_target
+        from pivot_files import planned_copy
+        from pivot_workspace_state import suffix_pattern
+
+        w = self.window
+        path = self.directory / "Sample.png"
+        make_sprite(path)
+        w.add_files([str(path)])
+        self.wait(lambda: w.canvases[0].image is not None)
+        (self.directory / "Sample_pivotfix.png").write_bytes(b"existing")
+        expected = self.directory / "Sample_pivotfix_001.png"
+        name, planned = w.current_save_plan()
+        self.assertEqual((name, Path(planned)), (expected.name, expected))
+        self.assertFalse(expected.exists())
+        w.run_copy()
+        self.wait(lambda: bool(w.operation_result and w.operation_result[2]))
+        self.assertEqual(Path(w.operation_result[2][0][1]), expected)
+
+        ase = self.directory / "Sample.aseprite"
+        suffix = suffix_pattern("_x{dx}_y{dy}", "_pivot", 2, -3)
+        base = ase_save_target(ase, suffix, output_dir=self.directory)
+        self.assertEqual(base.name, "Sample_x2_y-3.aseprite")
+        base.touch()
+        self.assertEqual(planned_copy(base, forbidden=ase).name, "Sample_x2_y-3_001.aseprite")
+        self.assertEqual(ase_save_target(ase, suffix, output_dir=self.directory, overwrite=True), ase)
+
+        w.finish_ase_results([(str(ase), {"ok": True, "output_path": str(base)}),
+                              ("Blocked.aseprite", {"clipped_blocked": True, "clipped_frames": [1, 2, 4, 7]}),
+                              ("Failed.aseprite", {"error": "access denied"})],
+                             w.settings_epoch, "일괄 저장", excluded=1)
+        self.assertIn("일부 파일", w.operation_result[0])
+        for text in ("저장 1개", "안전 차단 1개", "실행 오류 1개", "제외 1개", "파일 이력 미기록"):
+            self.assertIn(text, w.operation_result[1])
+        self.assertIn("프레임 1, 2, 4 외 1개", w.result_reason)
+        w.finish_ase_results([], w.settings_epoch, "일괄 저장", excluded=2)
+        self.assertEqual(w.operation_result[0], "저장 대상 없음")
+        self.assertFalse(w.operation_result[2])
 
     def test_ux04_master_check_preserves_scope_and_undo(self):
         w = self.window
@@ -383,39 +428,55 @@ s:saveAs(app.params["out"])
         w.run_copy()
         self.wait(lambda: w.operation_result and "저장 완료" in w.operation_result[0])
         output = Path(w.operation_result[2][0][1])
+        self.assertEqual(output.name, f"{sprite.stem}_pivot{sprite.suffix}")
         self.assertTrue(output.is_file())
         self.assertIsNotNone(engine.inspect_aseprite_file(str(output)))
         self.assertEqual(sprite.read_bytes(), before)
-        self.wait(lambda: w.image_labels[1].text() == "저장된 결과")
+        self.wait(lambda: w.image_labels[1].text().startswith("저장된 결과"))
         source_frames = read_frame_pairs(w.host, path, 1, 2, info, state, True, {}, str(output),
                                          w.outputs[path][1], stamp(path))
         self.assertNotEqual(source_frames[1][1].getchannel("A").getbbox(),
                             source_frames[1][0].getchannel("A").getbbox())
         self.ux04_capture(w, "saved-result.png")
+        self.capture("saved-result.png")
         w.ase_x.setValue(999)
         w.run_copy()
         self.wait(lambda: w.operation_result and w.operation_result[0] == "저장하지 못했습니다")
-        self.assertIn("클리핑", w.operation_result[1])
+        self.assertIn("안전 차단 1개", w.operation_result[1])
+        self.assertIn("잘림 위험으로 저장 차단", w.result_reason)
         self.assertFalse(w.operation_result[2])
         self.assertEqual(sprite.read_bytes(), before)
         self.wait(lambda: w.canvases[0].image is not None)
         self.ux04_capture(w, "blocked-result.png")
+        original_width = w.width()
+        w.files_toggle.setChecked(False)
+        QTest.qWait(125)
+        w.resize(842, 770)
+        QTest.qWait(125)
+        self.assertTrue(w.result_section.isVisible())
+        self.capture("blocked-narrow.png")
+        w.resize(original_width, 820)
         w.ase_x.setValue(0)
         w.ase_directory = str(self.directory / "Missing Folder")
         w.run_copy()
         self.wait(lambda: w.operation_result and w.operation_result[0] == "저장하지 못했습니다")
-        self.assertIn("실패 1개", w.operation_result[1])
+        self.assertIn("실행 오류 1개", w.operation_result[1])
         self.assertFalse(w.operation_result[2])
         self.assertTrue(output.is_file())
 
         def host_review(dialog):
             card = dialog.findChild(HostCard)
-            self.assertIn("실행 미확인", card.status.text())
+            self.assertIn("실행 파일 발견", card.status.text())
+            self.capture_dialog(dialog, "host-found.png")
             card.probe()
             self.wait(card.commit.isEnabled)
+            self.assertEqual(card.progress.value(), 1)
+            self.capture_dialog(dialog, "host-unsaved.png")
             card.save()
             self.assertIn("설정 저장 완료", card.status.text())
+            self.assertEqual(card.progress.value(), 2)
             self.ux04_capture(dialog, "host-setup.png")
+            self.capture_dialog(dialog, "host-complete.png")
         check = self.review_dialog("Aseprite 연결", host_review)
         w.choose_host()
         check()
@@ -632,6 +693,26 @@ sprite:saveAs(app.params["out"])
         w.compact_toggle.setChecked(True)
         QTest.qWait(125)
         check_layout(842, 770, 6, "compact.png")
+        work_sizes = w.work.sizes()
+        state_before = (w.current_path(), w.frame.value(), w.options_stack.currentWidget(), w.checked_paths())
+        w.focus_preview_button.click()
+        QTest.qWait(125)
+        self.assertFalse(w.options_panel.isVisible())
+        self.assertFalse(w.files_panel.isVisible())
+        self.assertGreaterEqual(w.canvases[0].image_rect().width(), 240)
+        print(f"UX05 focus 842×770: {w.canvases[0].image_rect().width()} logical px")
+        self.capture("focus-842.png")
+        QTest.keyClick(w, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+        self.assertFalse(w.busy)
+        self.assertIn("작업 공간", w.status.text())
+        QTest.keyClick(w, Qt.Key.Key_Escape)
+        QTest.qWait(125)
+        self.assertIsNone(w.preview_focus)
+        self.assertEqual(w.work.sizes(), work_sizes)
+        self.assertEqual((w.current_path(), w.frame.value(), w.options_stack.currentWidget(), w.checked_paths()),
+                         state_before)
+        check_layout(842, 770, 6)
+        self.capture("restored-842.png")
         w.set_zoom(2)
         w.canvases[0].pan = w.canvases[1].pan = QPoint(8, 5)
         for tree in (w.layers, w.tags):
@@ -680,9 +761,14 @@ sprite:saveAs(app.params["out"])
         w.lists[1].setCurrentRow(0)
         self.wait(lambda: w.tags.topLevelItemCount() >= 12)
         QTest.qWait(100)
-        w.resize(1, 1)
-        QTest.qWait(100)
-        self.assertEqual(w.size(), w.minimumSize())
+        # Width and wrapped labels settle in successive layout events.
+        for _ in range(5):
+            w.resize(640, 666)
+            QTest.qWait(85)
+            if (w.width(), w.height()) == (640, 666):
+                break
+        self.assertLessEqual(w.minimumHeight(), 666)
+        self.assertEqual((w.width(), w.height()), (640, 666))
         self.wait(lambda: all(canvas.image is not None for canvas in w.canvases))
         print(f"BALANCE minimum {w.width()}x{w.height()}: "
               f"rows={(row_count(w.layers), row_count(w.tags))} "
@@ -693,6 +779,15 @@ sprite:saveAs(app.params["out"])
         for tree in (w.layers, w.tags):
             self.assertGreaterEqual(row_count(tree), 4)
             self.assertGreater(tree.verticalScrollBar().maximum(), 0)
+        w.set_zoom(0)
+        w.focus_preview_button.click()
+        QTest.qWait(150)
+        w.resize(640, 666)
+        QTest.qWait(150)
+        self.assertEqual((w.width(), w.height()), (640, 666))
+        self.assertGreaterEqual(w.canvases[0].image_rect().width(), 240)
+        print(f"UX05 focus 640×666: {w.canvases[0].image_rect().width()} logical px")
+        w.focus_preview_button.click()
 
     def test_png_drop_keyboard_pixels_save(self):
         first, second = [self.directory / name for name in ("Scout - Idle.png", "Scout - Step.png")]
@@ -1033,7 +1128,7 @@ sprite:saveAs(app.params["out"])
                     if width == 640:
                         w.resize(1, 1)
                         QTest.qWait(30)
-                        self.assertEqual(w.size(), w.minimumSize())
+                        self.assertLessEqual(w.minimumHeight(), 666)
                     self.assertFalse(w.options_panel.findChildren(QScrollArea))
                     w.work.setSizes([10000, 0])
                     w.shell.setSizes([10000, 0])

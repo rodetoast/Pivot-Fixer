@@ -87,6 +87,13 @@ QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: none; }
 QSplitter::handle { background: #151822; }
 QSplitter::handle:hover { background: #50566E; }
+QDialog { background: #151822; }
+QTabWidget::pane { border: 1px solid #393E51; border-radius: 6px; top: -1px; }
+QTabBar::tab { background: #202432; color: #B7B9CB; border: 1px solid #393E51;
+    margin-right: 4px; padding: 7px 11px; border-top-left-radius: 5px; border-top-right-radius: 5px; }
+QTabBar::tab:selected { background: #302743; color: #F5F3FF; border-color: #9F87E4; }
+QProgressBar { border: 0; border-radius: 2px; background: #393E51; }
+QProgressBar::chunk { border-radius: 2px; background: #9F87E4; }
 QToolTip { color: #F5F3FF; background: #202432; border: 1px solid #50566E; }
 """
 
