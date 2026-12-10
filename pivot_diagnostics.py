@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 APP_ID = "pivot-fixer"
-VERSION = "v0.3.3"
+VERSION = "v0.4.0"
 SESSION_ID = uuid4().hex
 logger = logging.getLogger(APP_ID)
 logger.addHandler(logging.NullHandler())

@@ -46,8 +46,9 @@ class ProductIdentityTests(unittest.TestCase):
     def test_workspace_dialogs_and_legacy_settings(self):
         self.assertEqual(self.app.applicationDisplayName(), PRODUCT_NAME)
         self.assertEqual(self.app.applicationName(), "Pivot Fixer")
+        self.assertEqual(self.app.applicationVersion(), "v0.4.0")
         self.assertEqual(APP_ID, "pivot-fixer")
-        self.assertEqual(VERSION, "v0.3.3")
+        self.assertEqual(VERSION, "v0.4.0")
         self.assertEqual(user_data_dir().name, APP_ID)
         with TemporaryDirectory(prefix="sprite-pivot-identity-") as directory:
             path = Path(directory) / "pivot_fixer_settings.json"

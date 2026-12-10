@@ -3431,6 +3431,7 @@ def configure_application_identity(app):
     # Keep the existing Qt application identifier separate from the display name.
     app.setApplicationName("Pivot Fixer")
     app.setApplicationDisplayName(PRODUCT_NAME)
+    app.setApplicationVersion(VERSION)
     app.setWindowIcon(product_icon())
 
 

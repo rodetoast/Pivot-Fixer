@@ -8,7 +8,9 @@ Sprite Pivot은 기존 Pivot Fixer의 새 표시명입니다. 기존 운영 v0.3
 
 **현행 Qt 개발은 [codex/pivot-fixer-engine](https://github.com/rodetoast/Pivot-Fixer/tree/codex/pivot-fixer-engine)입니다.** [AGENTS](AGENTS.md)와 [프로젝트 상태](docs/PROJECT_STATUS.md)를 확인하세요. 기존 보존 자료는 [migration-checkpoint](https://github.com/rodetoast/Pivot-Fixer/tree/codex/migration-checkpoint-20261117)에 있습니다.
 
-운영은 v0.3.3입니다. 아래 사용 설명은 기존 Tkinter 동작을 기록합니다. 개발 Qt의 파일 이력은 현재 세션 50개·64 MiB 내에서 검증된 복사본과 동일 경로 덮어쓰기를 한 파일씩 처리합니다. PNG 이름 변경을 수반한 덮어쓰기는 파일 이력에서 제외합니다. 파일 이력은 Ctrl+Z의 옵션 편집 취소와 별개입니다.
+개발 Qt의 표시 버전은 v0.4.0이며, 운영은 v0.3.3입니다. [v0.4.0 릴리스 노트 초안](docs/release-notes/v0.4.0.md)과 [배포 준비 현황](docs/RELEASE_PREP_v0.4.0.md)을 확인하세요.
+
+아래 사용 설명은 기존 Tkinter 동작을 기록합니다. 개발 Qt의 파일 이력은 현재 세션 50개·64 MiB 내에서 검증된 복사본과 동일 경로 덮어쓰기를 한 파일씩 처리합니다. PNG 이름 변경을 수반한 덮어쓰기는 파일 이력에서 제외합니다. 파일 이력은 Ctrl+Z의 옵션 편집 취소와 별개입니다.
 
 ---
 
