@@ -2,8 +2,18 @@
 
 2026-12-10 KST. [사용자 승인 자료](../../design-references/product-identity-01/README.md), 설계 기준 `be13e6134d62ea18a8971b59c47301667372b903`. 제품은 기존 Pivot Fixer와 동일하다.
 
+## v0.4.0 최종 아이콘
+
+다운로드의 전달 ZIP에서 무결성과 세 리소스의 명세 SHA-256을 확인했다. [1254px 마스터](../../design-references/product-identity-01/sprite-pivot-master.png), [STL V2용 256px PNG](../../../assets/product/sprite-pivot.png), [Windows ICO](../../../assets/product/sprite-pivot.ico)는 ZIP 원본 바이트 그대로 등록했다. 앱 ID `pivot-fixer`는 유지한다.
+
+- PNG SHA-256 `7f2c63197ddf613aa4ecebd07a823c031152134fb35a858b816f993e16a9fe7b`, ICO SHA-256 `b7ab24742e7ff77be91375c487ead690f382d42bd59670f436a64a7aad296128`.
+- [최종 ICO 7개 크기 비교](icon-sizes.png): 다크/라이트 배경에서 실제 픽셀 크기. 256px ICO와 PNG는 RGBA 픽셀이 동일하다. Qt offscreen의 리소스·창 로딩 시험 2개, 네이티브 Windows의 메인/보조 창 아이콘 핸들 시험 1개가 통과했다.
+- 버전 변경과 기존 기능 검증은 반복하지 않았다. 작업 표시줄 및 Alt+Tab의 셸 표시는 미검증이며 EXE 빌드·패키징·운영 배포는 하지 않았다.
+
+## 참고본을 사용한 초기 적용 이력
+
 - 실제 Windows 소스 실행 캡처: [작업 공간(라이트)](workspace-light.png), [도움말(다크)](help-dark.png), [설정의 진단/정보(다크)](settings-dark.png).
-- [ICO 다중 크기 비교](icon-sizes.png): 16, 24, 32, 48, 64, 128, 256px를 원래 표시 크기로 밝고 어두운 배경에 표시했다.
+- [초기 ICO 비교](https://github.com/rodetoast/Pivot-Fixer/blob/12a25c598548ff7f43dd488ee64d75417e3fa98b/docs/ui-reviews/product-identity-01/icon-sizes.png): 당시 참고본 기반 리소스의 기록.
 
 ## 원본과 리소스
 
@@ -11,8 +21,8 @@
 
 | 대상 | 저장소 리소스 | SHA-256 |
 | --- | --- | --- |
-| **STL V2 런처용** | [`assets/product/sprite-pivot.png`](../../../assets/product/sprite-pivot.png) | `da71eef61c6a82fd1223336896520ca36d8055903f94f5f16b43b3c51234b893` |
-| Qt 창과 향후 Windows EXE | [`assets/product/sprite-pivot.ico`](../../../assets/product/sprite-pivot.ico) | `860140ef4eb87fd8b8bfbf73f184d34da4061480f43362895b5dcd8d182efd69` |
+| 초기 PNG | [`assets/product/sprite-pivot.png`](https://github.com/rodetoast/Pivot-Fixer/blob/12a25c598548ff7f43dd488ee64d75417e3fa98b/assets/product/sprite-pivot.png) | `da71eef61c6a82fd1223336896520ca36d8055903f94f5f16b43b3c51234b893` |
+| 초기 ICO | [`assets/product/sprite-pivot.ico`](https://github.com/rodetoast/Pivot-Fixer/blob/12a25c598548ff7f43dd488ee64d75417e3fa98b/assets/product/sprite-pivot.ico) | `860140ef4eb87fd8b8bfbf73f184d34da4061480f43362895b5dcd8d182efd69` |
 
 새 표시명은 메인 헤더/제목, Qt 표시명, 초기 Aseprite 연결, 도움말, 설정, 진단/정보와 README에 적용했다. Tk 비교 실행 경로도 제목·도움말·기본 창 아이콘만 적용했다. Qt 앱/메인 창 아이콘은 보조 창에 상속된다. 기존 spec은 EXE 이름, 앱 진입점, 수집 폴더를 유지하면서 향후 패키징용 아이콘과 런타임 PNG만 참조한다.
 

@@ -12,7 +12,7 @@
 | sprite-pivot.png | 70507 | `7f2c63197ddf613aa4ecebd07a823c031152134fb35a858b816f993e16a9fe7b` |
 | sprite-pivot.ico | 114504 | `b7ab24742e7ff77be91375c487ead690f382d42bd59670f436a64a7aad296128` |
 
-이 커밋에는 위 바이너리가 들어 있지 않다. GitHub 연결의 쓰기 권한은 확인했으나 현재 도구에는 로컬 바이너리 파일을 직접 넘기는 경로가 없고, Files 이미지 열람은 픽셀 포인터만 제공한다. 기존 등록된 256px 참고본 및 적용 리소스는 그대로 유지된다. 고해상도 마스터와 생성된 PNG/ICO는 사용자에게 제공한 단일 ZIP으로 예외 전달한다. Codex는 해시 확인 후 마스터를 `docs/design-references/product-identity-01/sprite-pivot-master.png`로, 제품용 두 리소스를 기존 `assets/product/` 경로에 등록한다. 회사 공식 심볼 및 시각 디자인을 변경하지 않는다.
+기준 명세 커밋에는 바이너리가 없었으나, 이후 사용자가 전달한 ZIP에서 위 세 리소스를 모두 검증하고 등록했다. 마스터는 [설계 자료](design-references/product-identity-01/sprite-pivot-master.png), 재사용할 제품용 PNG와 ICO는 기존 `assets/product/`에 있다. 회사 공식 심볼과 승인 디자인은 그대로다.
 
 ## 1단계 구현
 
@@ -23,17 +23,17 @@
 - 기존 `Pivot_Fixer.spec`와 `run.bat`은 main.py(Tkinter)를 실행한다. 다음 후보 패키징에서 실제 Qt 진입점 pivot_qt.py, Qt/Pillow/폰트/아이콘 등 리소스와 기존 설치·바로가기 계약을 반영해야 한다. 고정 로컬 의존성 경로도 점검한다. 기존 Tk 비교 경로는 보존한다.
 - 이번 준비 작업에서 EXE 빌드·패키지 배포·운영 카탈로그 변경은 하지 않는다. 다음 후보 제작 및 독립 검증은 별도 작업 범위로 구분한다.
 
-## 진행 결과 · 아이콘 인계 대기
+## 1단계 완료 · 최종 아이콘 적용
 
 개발 소스의 공통 표시 버전과 Qt 애플리케이션 버전을 v0.4.0으로 맞췄다. Qt 정보 화면, Tk 비교 소스, CLI/진단은 같은 버전 상수를 사용한다. 릴리스 노트를 기존 구현과 대조했으며 v0.3.3에도 있던 레이어/태그 선택을 순수 신규 기능으로 표기하지 않도록 정리했다. 운영 설치본은 v0.3.3 그대로다.
 
-2026-12-10 기준 이 채팅 첨부와 로컬 프로젝트/일반 다운로드 위치에서 `sprite-pivot-v0.4.0-icon.zip`을 확인하지 못했다. 위 표는 전달 예정 파일의 기준값이며, 이번 작업에서 새 리소스의 바이트를 확인하거나 교체하지 않았다. 현재 `assets/product/`는 [먼저 적용한 256px 승인 참고본 기반 리소스](ui-reviews/product-identity-01/README.md)다. ZIP을 받으면 마스터·PNG·ICO 세 파일의 크기와 SHA-256을 위 표와 대조한 후만 교체한다. 1254px 마스터 등록과 새 리소스 검증이 남아 있어 **1단계 전체 완료와 후보 패키징은 보류**한다.
+처음에는 아이콘 전달을 기다렸으나, 다운로드에서 전달 ZIP을 찾아 CRC와 위 세 파일의 크기 및 SHA-256을 모두 검증한 뒤 기존 참고본 기반 리소스를 교체했다. 전달 ZIP SHA-256은 `3449bfb3c793610f9408ba787c6cdbb6c44d8f113e72fdbcbb15ffc02df57964`이다. 최종 [런처용 PNG](../assets/product/sprite-pivot.png), [ICO](../assets/product/sprite-pivot.ico), [7개 크기 비교와 검증](ui-reviews/product-identity-01/README.md#v040-최종-아이콘). 1단계는 완료했으며 후보 패키징은 별도 작업이다.
 
 ### 직접 검증
 
 - Qt offscreen과 실제 Windows Qt 플러그인에서 제품명·v0.4.0·격리된 기존 설정 로딩 및 현재 아이콘 리소스 시험을 각각 2개 통과했다. Windows에서 소스 실행 창 제목과 아이콘 핸들을 확인했다. `py_compile` 통과.
 - `python pivot_cli.py --version` → `pivot-fixer v0.4.0`. `python pivot_cli.py diagnostics`에서 동일 앱 ID/버전과 기존 설정 로딩을 확인. CLI 진단은 호스트 실제 실행을 확인하지 않는다.
-- 현재 PNG SHA-256 `da71eef61c6a82fd1223336896520ca36d8055903f94f5f16b43b3c51234b893`, ICO SHA-256 `860140ef4eb87fd8b8bfbf73f184d34da4061480f43362895b5dcd8d182efd69`. 기존 리소스 검증 결과이며 위 최종 대상 리소스의 검증을 의미하지 않는다.
+- 최종 아이콘 적용 시 마스터와 PNG 픽셀 관계, ICO 7개 프레임 및 256px PNG 일치, Qt offscreen 로딩 시험 2개와 Windows 메인/보조 창 아이콘 핸들 시험 1개를 확인했다. 버전·설정·기능 검증은 반복하지 않았다.
 
 ### Qt 패키징 인계
 
