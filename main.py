@@ -14,6 +14,7 @@ from PIL import Image, ImageTk
 
 from pivot_aseprite import AsepriteEngine
 from pivot_diagnostics import VERSION, configure_logging, event, read_recent_events, user_data_dir
+from pivot_identity import PRODUCT_NAME, PRODUCT_PNG
 from pivot_png import process_image, save_png, undo_created_file
 from pivot_settings import default_store
 
@@ -22,7 +23,9 @@ class PivotFixerApp:
         self.root = root
         self.version = VERSION
         self.settings_store = default_store()
-        self.root.title(f"PNG 피봇 보정 툴 (Pixel Art Optimizer) - {self.version}")
+        self.root.title(f"{PRODUCT_NAME} - {self.version}")
+        if PRODUCT_PNG.is_file():
+            self.root.iconphoto(True, tk.PhotoImage(file=str(PRODUCT_PNG), master=self.root))
 
         self.root.geometry("1400x850")
         self.root.minsize(1200, 750)
@@ -232,7 +235,7 @@ class PivotFixerApp:
     def show_diagnostics(self):
         log_dir = user_data_dir() / "logs"
         win = tk.Toplevel(self.root)
-        win.title("진단 / 작업 기록")
+        win.title(f"{PRODUCT_NAME} · 진단 / 작업 기록")
         win.geometry("680x420")
         win.transient(self.root)
         details = tk.Text(win, wrap="word")
@@ -282,7 +285,7 @@ class PivotFixerApp:
     def show_manual(self):
         """사용 설명서를 팝업 창에 띄워줍니다."""
         manual_win = tk.Toplevel(self.root)
-        manual_win.title("Pivot Fixer 사용 설명서")
+        manual_win.title(f"{PRODUCT_NAME} 사용 설명서")
         manual_win.geometry("750x650")
         manual_win.minsize(500, 400)
         # 매뉴얼 창도 메인 윈도우와 동일한 최상단 속성 부여
@@ -295,7 +298,7 @@ class PivotFixerApp:
         txt = tk.Text(manual_win, font=("Malgun Gothic", 10), wrap="word", bg=c["PANEL_BG"], fg=c["TEXT_COLOR"], padx=20, pady=20, borderwidth=0)
         txt.pack(expand=True, fill="both", padx=10, pady=10)
         
-        manual_text = """[ 🎨 PNG 피봇 보정 툴 (Pivot Fixer) 사용 설명서 ]
+        manual_text = f"""[ 🎨 {PRODUCT_NAME} 사용 설명서 ]
 
 1. 개요
 게임 개발, 스프라이트 애니메이션 프레임 작업 시 캐릭터나 오브젝트의 

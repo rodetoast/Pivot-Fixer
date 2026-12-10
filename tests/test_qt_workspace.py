@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QMessageBox, 
                                QStyleOptionSpinBox, QTabWidget, QToolTip, QTreeWidget)
 
 from pivot_aseprite import AsepriteEngine
+from pivot_identity import PRODUCT_NAME
 from pivot_qt import PixelCanvas, PivotWorkspace, apply_theme, process_image, qimage
 from pivot_settings import SettingsStore
 from pivot_qt_host import HostCard
@@ -153,7 +154,7 @@ class QtWorkflowTests(unittest.TestCase):
             self.assertEqual(len(tabs.currentWidget().findChildren(PixelCanvas)), 2)
             self.capture_dialog(dialog, "help-saved-history.png")
 
-        check = self.review_dialog("Pivot Fixer 도움말", help_review)
+        check = self.review_dialog(f"도움말 - {PRODUCT_NAME}", help_review)
         self.window.show_help()
         check()
 
@@ -176,7 +177,7 @@ class QtWorkflowTests(unittest.TestCase):
             buttons["꺼짐"].click()
             self.assertEqual(buttons["꺼짐"].text(), "켜짐")
             self.capture_dialog(dialog, "settings-refined-light.png")
-        check = self.review_dialog("작업 공간 설정", settings_review)
+        check = self.review_dialog(f"작업 공간 설정 - {PRODUCT_NAME}", settings_review)
         self.window.show_settings()
         check()
         saved = self.window.settings_store.read()[0]["qt_workspace"]
@@ -189,7 +190,7 @@ class QtWorkflowTests(unittest.TestCase):
         w.injected_host = False
         w.set_host("")
         self.assertTrue(w.should_offer_host())
-        check = self.review_dialog("Aseprite 연결", lambda dialog: self.assertIsNotNone(dialog.findChild(HostCard)))
+        check = self.review_dialog(f"Aseprite 연결 - {PRODUCT_NAME}", lambda dialog: self.assertIsNotNone(dialog.findChild(HostCard)))
         w.choose_host()
         check()
         self.assertFalse(w.should_offer_host())
@@ -525,7 +526,7 @@ s:saveAs(app.params["out"])
             self.assertEqual(card.progress.value(), 2)
             self.ux04_capture(dialog, "host-setup.png")
             self.capture_dialog(dialog, "host-complete.png")
-        check = self.review_dialog("Aseprite 연결", host_review)
+        check = self.review_dialog(f"Aseprite 연결 - {PRODUCT_NAME}", host_review)
         w.choose_host()
         check()
 

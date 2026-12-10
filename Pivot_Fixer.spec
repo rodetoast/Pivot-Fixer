@@ -1,11 +1,16 @@
 # -*- mode: python ; coding: utf-8 -*-
+from pathlib import Path
 
+product_assets = Path(SPECPATH) / 'assets' / 'product'
 
 a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('C:\\Users\\SOUTHPAW GAMES\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages\\tkinterdnd2', 'tkinterdnd2')],
+    datas=[
+        ('C:\\Users\\SOUTHPAW GAMES\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages\\tkinterdnd2', 'tkinterdnd2'),
+        (str(product_assets / 'sprite-pivot.png'), 'assets/product'),
+    ],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
@@ -22,6 +27,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name='Pivot_Fixer_v0.3.3',
+    icon=str(product_assets / 'sprite-pivot.ico'),
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

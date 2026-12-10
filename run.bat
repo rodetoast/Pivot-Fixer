@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 > nul
 echo =======================================
-echo    PNG 피봇 보정 툴 (Pivot Fixer)
+echo    Sprite Pivot
 echo =======================================
 echo.
 echo 패키지 설치를 확인합니다...

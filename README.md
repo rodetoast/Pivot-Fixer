@@ -1,3 +1,7 @@
+# Sprite Pivot
+
+Sprite Pivot은 기존 Pivot Fixer의 새 표시명입니다. 기존 운영 v0.3.3의 설치, 바로가기 및 업데이트는 그대로 유지됩니다.
+
 ## 개발 재개 진입점 (2026-11-17)
 
 이 저장소는 **[rodetoast/Pivot-Fixer](https://github.com/rodetoast/Pivot-Fixer)**로 공식 이전됐습니다. 기존 main 코드·Git 이력은 유지합니다.
@@ -8,7 +12,7 @@
 
 ---
 
-# PNG 피봇 보정 툴
+## 프로그램 개요
 
 PNG 이미지의 피봇 위치를 맞추고, Aseprite 파일의 레이어 이동과 피봇 보정 복사본 생성을 도와주는 데스크톱 도구입니다.
 

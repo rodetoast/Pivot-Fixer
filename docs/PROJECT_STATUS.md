@@ -1,4 +1,8 @@
-# (2) Pivot Fixer 개발 현황
+# (2) Sprite Pivot 개발 현황
+
+기존 Pivot Fixer와 동일한 프로그램입니다. 표시명은 **Sprite Pivot**, 운영 v0.3.3과 설치·업데이트 식별자 `pivot-fixer`는 그대로 유지합니다.
+
+2026-12-10: [제품명·전용 아이콘 적용 및 STL V2 인계](ui-reviews/product-identity-01/README.md). 사용자는 UX05 수동 테스트에서 특별한 문제를 발견하지 못했다고 보고했다. Qt와 Tk 비교 경로의 표시명을 변경했고, 승인된 256px 참고본으로 런처용 PNG와 Windows ICO를 준비했다. Qt offscreen과 Windows의 실제 창 제목·아이콘 핸들을 확인했다. 셸 작업 표시줄/Alt+Tab 및 패키지 실기동은 미검증이며, 운영 카탈로그와 기존 산출물은 변경하지 않았다.
 
 2026-12-07 (KST). 운영 v0.3.3 / `pivot-fixer`. 개발 브랜치 `codex/pivot-fixer-engine`. 처리 엔진 기준 [c1300de4](https://github.com/rodetoast/Pivot-Fixer/commit/c1300de4b7b04d86b28bfa70e1a937aad736b5a0). 보존 개발 브랜치와 기존 로컬 사본은 유지한다.
 

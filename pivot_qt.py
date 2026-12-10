@@ -1,4 +1,4 @@
-"""Optional source-only Qt Widgets workspace for Pivot Fixer."""
+"""Optional source-only Qt Widgets workspace for Sprite Pivot."""
 from concurrent.futures import ThreadPoolExecutor
 from collections import deque
 from copy import deepcopy
@@ -27,6 +27,7 @@ from pivot_diagnostics import VERSION, configure_logging, event, read_recent_eve
 from pivot_png import png_save_target, process_image, save_png
 from pivot_files import fingerprint, planned_copy, safe_filename, same_path
 from pivot_file_history import FileHistory
+from pivot_identity import PRODUCT_ICO, PRODUCT_NAME, PRODUCT_PNG
 from pivot_playback import block_length, duration_ms, read_frame_pairs, stamp
 from pivot_qt_host import HostCard
 from pivot_workspace_state import (ase_arguments, initial_ase_options, pivot_kwargs, plan_pivot,
@@ -37,6 +38,11 @@ from pivot_settings import default_store
 ASE_SUFFIXES = {".ase", ".aseprite"}
 CHECKED = Qt.CheckState.Checked
 ROLE = Qt.ItemDataRole.UserRole
+
+
+@lru_cache(maxsize=1)
+def product_icon():
+    return QIcon(str(PRODUCT_ICO if PRODUCT_ICO.is_file() else PRODUCT_PNG))
 
 
 class JobQueue:
@@ -342,7 +348,8 @@ def file_list():
 class PivotWorkspace(QMainWindow):
     def __init__(self, host=None):
         super().__init__()
-        self.setWindowTitle("Pivot Fixer")
+        self.setWindowTitle(PRODUCT_NAME)
+        self.setWindowIcon(product_icon())
         self.setAcceptDrops(True)
         self.setMinimumSize(640, 520)
         screen = self.screen().availableGeometry()
@@ -409,7 +416,7 @@ class PivotWorkspace(QMainWindow):
         outer.setContentsMargins(12, 12, 12, 10)
         outer.setSpacing(10)
         top = QHBoxLayout()
-        top.addWidget(label("Pivot Fixer", "title"))
+        top.addWidget(label(PRODUCT_NAME, "title"))
         top.addSpacing(10)
         self.mode_buttons = QButtonGroup(self)
         for i, title in enumerate(("PNG", "Aseprite")):
@@ -1752,7 +1759,7 @@ class PivotWorkspace(QMainWindow):
 
     def choose_host(self):
         dialog = QDialog(self)
-        dialog.setWindowTitle("Aseprite 연결")
+        dialog.setWindowTitle(f"Aseprite 연결 - {PRODUCT_NAME}")
         dialog.resize(490, 405)
         layout = QVBoxLayout(dialog)
         layout.addWidget(label("초기 설정 · Aseprite 연결", "heading"))
@@ -3083,7 +3090,7 @@ class PivotWorkspace(QMainWindow):
 
     def show_help(self, onboarding=False):
         dialog = QDialog(self)
-        dialog.setWindowTitle("Pivot Fixer 도움말")
+        dialog.setWindowTitle(f"도움말 - {PRODUCT_NAME}")
         dialog.resize(690, 510)
         layout = QVBoxLayout(dialog)
         pages = QTabWidget()
@@ -3272,7 +3279,7 @@ class PivotWorkspace(QMainWindow):
 
     def show_settings(self):
         dialog = QDialog(self)
-        dialog.setWindowTitle("작업 공간 설정")
+        dialog.setWindowTitle(f"작업 공간 설정 - {PRODUCT_NAME}")
         outer = QVBoxLayout(dialog)
         tabs = QTabWidget()
         outer.addWidget(tabs, 1)
@@ -3324,7 +3331,7 @@ class PivotWorkspace(QMainWindow):
         storage.addRow(original)
         collect = QCheckBox("다음 실행 시 PNG를 지정 폴더에 저장", checked=self.png_save.currentIndex() == 1)
         storage.addRow(collect)
-        diagnostics.addRow(label(f"Pivot Fixer {VERSION} · Qt 개발 작업 공간"))
+        diagnostics.addRow(label(f"{PRODUCT_NAME} {VERSION} · Qt 개발 작업 공간"))
         logs = QPushButton("진단 / 작업 기록 열기")
         logs.clicked.connect(self.show_history)
         diagnostics.addRow(logs)
@@ -3365,7 +3372,7 @@ class PivotWorkspace(QMainWindow):
 
     def show_history(self):
         dialog = QDialog(self)
-        dialog.setWindowTitle("진단 / 작업 기록")
+        dialog.setWindowTitle(f"진단 / 작업 기록 - {PRODUCT_NAME}")
         dialog.resize(680, 420)
         layout = QVBoxLayout(dialog)
         directory = user_data_dir() / "logs"
@@ -3420,9 +3427,16 @@ class PivotWorkspace(QMainWindow):
         event_.accept()
 
 
+def configure_application_identity(app):
+    # Keep the existing Qt application identifier separate from the display name.
+    app.setApplicationName("Pivot Fixer")
+    app.setApplicationDisplayName(PRODUCT_NAME)
+    app.setWindowIcon(product_icon())
+
+
 def main():
     app = QApplication(sys.argv)
-    app.setApplicationName("Pivot Fixer")
+    configure_application_identity(app)
     apply_theme(app)
     configure_logging()
     event("qt.start", "ok")
