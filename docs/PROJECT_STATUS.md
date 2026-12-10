@@ -1,8 +1,10 @@
 # (2) Sprite Pivot 개발 현황
 
-기존 Pivot Fixer와 동일한 프로그램입니다. 표시명은 **Sprite Pivot**, 운영 v0.3.3과 설치·업데이트 식별자 `pivot-fixer`는 그대로 유지합니다.
+기존 Pivot Fixer와 동일한 프로그램입니다. 운영 표시명은 **Sprite Pivot v0.4.0**이며 설치·업데이트 식별자 `pivot-fixer`를 유지합니다.
 
-2026-12-10: [v0.4.0 RC3 독립 Windows 재검증 통과](ui-reviews/release-candidate-v0.4.0-rc3-independent/README.md). 실제 Draft ZIP·EXE 무결성과 정상 기동·종료, 라이트·다크 도움말 각 5개 탭과 예시 테마, PNG 저장본 두 테마, 작업 표시줄 아이콘을 확인했다. 기존 RC1·RC2 시험은 재사용했다. STL V2 최종 배포 검수에 인계한다. 운영은 v0.3.3이다.
+2026-12-10: [Rod19 정식 배포](https://github.com/rodetoast/creative-group-releases/releases/tag/rodetoast-catalog-000019). STL V3 최종 검수와 사용자 승인으로 기존 `0.4.0-rc3-04fb658` ZIP을 그대로 게시했다. 운영 Ed25519·공개 HTTPS 크기 및 SHA-256, 기존 설치와 두 설정 경로의 격리 보존을 확인했다. 기존 EXE 상대 경로·작업 디렉터리·바로가기 인수와 app_id를 유지한다. 런처 0.2.5 및 Bootstrap v4와 함께 배포됐으며 실제 직원 PC 적용과 Aseprite 저장본 테마 전환은 미확인이다.
+
+2026-12-10: [v0.4.0 RC3 독립 Windows 재검증 통과](ui-reviews/release-candidate-v0.4.0-rc3-independent/README.md). 실제 Draft ZIP·EXE 무결성과 정상 기동·종료, 라이트·다크 도움말 각 5개 탭과 예시 테마, PNG 저장본 두 테마, 작업 표시줄 아이콘을 확인했다. 기존 RC1·RC2 시험은 재사용했다. 당시 최종 배포 검수에 인계했다. 현재 배포는 위 Rod19 기록을 따른다.
 
 2026-12-10: [v0.4.0 RC3 도움말 오류 수정 및 인계](RELEASE_CANDIDATE_v0.4.0_RC3.md). 빌드 `04fb65845f1249b785d28ad955144e432b36f26a`. 실제 Windows Qt의 도움말 버튼으로 라이트·다크 각 5개 탭과 예시 팔레트 검증을 통과했다. 인증 Draft 재다운로드 ZIP·EXE 해시 일치, RC1·RC2 보존. [Hub 이슈 #7](https://github.com/rodetoast/southpaw-development-hub/issues/7)에 수정과 재검증 근거를 연결했다. 운영 v0.3.3 및 운영·시험 Latest·카탈로그는 변경하지 않았다.
 
