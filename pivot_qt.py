@@ -32,7 +32,7 @@ from pivot_playback import block_length, duration_ms, read_frame_pairs, stamp
 from pivot_qt_host import HostCard
 from pivot_workspace_state import (ase_arguments, initial_ase_options, pivot_kwargs, plan_pivot,
                                    png_defaults, predict_shift, selected_tags, shifted, suffix_pattern)
-from pivot_qt_theme import EDGE, ICONS, apply_theme
+from pivot_qt_theme import EDGE, ICONS, LIGHT_MUTED, MUTED, apply_theme
 from pivot_settings import default_store
 
 ASE_SUFFIXES = {".ase", ".aseprite"}
@@ -197,7 +197,7 @@ class OptionPages(QStackedWidget):
 class PixelCanvas(QWidget):
     zoom_changed = Signal()
 
-    def __init__(self):
+    def __init__(self, dark=True):
         super().__init__()
         self.setMinimumHeight(56)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -210,10 +210,24 @@ class PixelCanvas(QWidget):
         self.drag_at = None
         self.guides = True
         self.tile = QImage(16, 16, QImage.Format.Format_RGB32)
-        self.tile.fill(QColor("#303548"))
+        self.set_theme(dark)
+
+    def set_theme(self, dark):
+        if dark:
+            background, base, alternate, edge, guide, muted = (
+                "#191C2A", "#303548", "#272C3B", EDGE, "#7CBCE8", MUTED)
+        else:
+            background, base, alternate, edge, guide, muted = (
+                "#F0F1F5", "#E9EAF0", "#D4D7E0", "#C5C9D4", "#397BAA", LIGHT_MUTED)
+        self.background = QColor(background)
+        self.edge = QColor(edge)
+        self.guide = QColor(guide)
+        self.muted = QColor(muted)
+        self.tile.fill(QColor(base))
         with QPainter(self.tile) as painter:
-            painter.fillRect(0, 0, 8, 8, QColor("#272C3B"))
-            painter.fillRect(8, 8, 8, 8, QColor("#272C3B"))
+            painter.fillRect(0, 0, 8, 8, QColor(alternate))
+            painter.fillRect(8, 8, 8, 8, QColor(alternate))
+        self.update()
 
     def set_image(self, image):
         self.image = image
@@ -286,11 +300,11 @@ class PixelCanvas(QWidget):
 
     def paintEvent(self, _):
         with QPainter(self) as painter:
-            painter.fillRect(self.rect(), QColor("#191C2A"))
-            painter.setPen(QColor(EDGE))
+            painter.fillRect(self.rect(), self.background)
+            painter.setPen(self.edge)
             painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
             if self.image is None:
-                painter.setPen(QColor("#B7B9CB"))
+                painter.setPen(self.muted)
                 painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "미리보기 없음")
                 return
             area = self.image_rect()
@@ -302,7 +316,7 @@ class PixelCanvas(QWidget):
                     painter.drawImage(QPoint(x, y), self.tile)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
             painter.drawImage(area, self.image)
-            painter.setPen(QPen(QColor("#7CBCE8"), 1))
+            painter.setPen(QPen(self.guide, 1))
             center = QPoint(area.x() + area.width() // 2, area.y() + area.height() // 2)
             if self.guides:
                 painter.drawLine(center.x() - 5, center.y(), center.x() + 5, center.y())
@@ -3186,7 +3200,7 @@ class PivotWorkspace(QMainWindow):
         for title, img in examples:
             column = QVBoxLayout()
             column.addWidget(label(title, "section"))
-            canvas = PixelCanvas()
+            canvas = PixelCanvas(dark=self.dark_theme)
             canvas.setFixedHeight(156)
             canvas.fit = False
             canvas.manual_scale = 3
@@ -3362,6 +3376,8 @@ class PivotWorkspace(QMainWindow):
     def set_theme(self, enabled):
         self.dark_theme = enabled
         apply_theme(QApplication.instance(), dark=enabled)
+        for canvas in self.findChildren(PixelCanvas):
+            canvas.set_theme(enabled)
         for window in (self, *self.findChildren(QDialog)):
             if window.isVisible():
                 self.apply_native_theme(window)

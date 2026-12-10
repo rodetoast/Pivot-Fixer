@@ -9,6 +9,7 @@ PANEL = "#202432"
 EDGE = "#393E51"
 TEXT = "#F5F3FF"
 MUTED = "#B7B9CB"
+LIGHT_MUTED = "#515B72"
 ACCENT = "#7146BD"
 FOCUS = "#C5B6FF"
 ICONS = Path(__file__).parent / "assets/qt"
@@ -118,7 +119,7 @@ def apply_theme(app, *, dark=True):
     }.items():
         palette.setColor(role, QColor(value))
     light = {"#151822": "#F4F5FA", "#202432": "#FFFFFF", "#393E51": "#CBD0DC",
-             "#50566E": "#8B94AA", "#F5F3FF": "#202435", "#B7B9CB": "#515B72",
+             "#50566E": "#8B94AA", "#F5F3FF": "#202435", MUTED: LIGHT_MUTED,
              "#C5B6FF": "#6C43BB", "#302743": "#EDE4FF", "#2B3040": "#E7EBF5",
              "#1B1E2B": "#E6E8EF", "#9296AC": "#606A7F", "#8ED4B4": "#235E4B",
              "#FFD29B": "#78440B", "#FFB1B9": "#9B2535", "#7CBCE8": "#245A85"}
