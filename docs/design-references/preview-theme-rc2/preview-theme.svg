@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="252" viewBox="0 0 680 252">
+<title>Sprite Pivot — theme-linked preview palette</title>
+<defs>
+<pattern id="dark" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="16" height="16" fill="#303548"/><path d="M0 0h8v8H0z M8 8h8v8H8z" fill="#272C3B"/></pattern>
+<pattern id="light" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="16" height="16" fill="#E9EAF0"/><path d="M0 0h8v8H0z M8 8h8v8H8z" fill="#D4D7E0"/></pattern>
+</defs>
+<g font-family="Pretendard, sans-serif" font-size="14">
+<rect width="332" height="252" rx="8" fill="#151822"/>
+<text x="14" y="25" fill="#F5F3FF">Dark — unchanged</text>
+<rect x="14" y="40" width="304" height="196" rx="3" fill="#191C2A" stroke="#393E51"/>
+<rect x="86" y="58" width="160" height="160" fill="url(#dark)"/>
+<path d="M156 138h20M166 128v20" stroke="#7CBCE8" stroke-width="1.5"/>
+<rect x="348" width="332" height="252" rx="8" fill="#F4F5F9"/>
+<text x="362" y="25" fill="#202432">Light — proposed</text>
+<rect x="362" y="40" width="304" height="196" rx="3" fill="#F0F1F5" stroke="#C5C9D4"/>
+<rect x="434" y="58" width="160" height="160" fill="url(#light)"/>
+<path d="M504 138h20M514 128v20" stroke="#397BAA" stroke-width="1.5"/>
+</g>
+</svg>
