@@ -3142,8 +3142,7 @@ class PivotWorkspace(QMainWindow):
         if onboarding and never.isChecked():
             self.save_preferences(onboarding_seen=True)
 
-    @staticmethod
-    def add_help_example(layout, index):
+    def add_help_example(self, layout, index):
         if index == 2:
             row = QHBoxLayout()
             layers, tags = QTreeWidget(), QTreeWidget()

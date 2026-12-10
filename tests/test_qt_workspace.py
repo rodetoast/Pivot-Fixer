@@ -135,6 +135,43 @@ class QtWorkflowTests(unittest.TestCase):
             self.app.processEvents()
             self.assertTrue(dialog.grab().save(str(Path(folder) / name)))
 
+    def test_help_button_opens_all_tabs_in_both_themes(self):
+        help_button = next(button for button in self.window.findChildren(QPushButton)
+                           if button.text() == "도움말")
+        for dark, background, tiles, edge, guide, muted in (
+            (True, "#191c2a", ("#272c3b", "#303548"), "#393e51", "#7cbce8", "#b7b9cb"),
+            (False, "#f0f1f5", ("#d4d7e0", "#e9eaf0"), "#c5c9d4", "#397baa", "#515b72"),
+        ):
+            with self.subTest(dark=dark):
+                self.window.set_theme(dark)
+
+                def review(dialog):
+                    tabs = dialog.findChild(QTabWidget)
+                    self.assertEqual([tabs.tabText(i) for i in range(tabs.count())],
+                                     ["시작하기", "피봇 · 위치 이동", "레이어 · 프레임",
+                                      "저장 · 이력", "단축키 · 진단"])
+                    for index, count in enumerate((2, 3, 0, 2, 0)):
+                        tabs.setCurrentIndex(index)
+                        self.app.processEvents()
+                        page = tabs.currentWidget()
+                        self.assertTrue(page.isVisible())
+                        self.assertTrue(any(widget.isVisible() and widget.text()
+                                            for widget in page.findChildren(QLabel)))
+                        canvases = page.findChildren(PixelCanvas)
+                        self.assertEqual(len(canvases), count)
+                        for canvas in canvases:
+                            self.assertTrue(canvas.isVisible())
+                            rendered = canvas.grab().toImage()
+                            self.assertEqual(rendered.pixelColor(4, 4).name(), background)
+                            self.assertEqual((canvas.tile.pixelColor(0, 0).name(),
+                                              canvas.tile.pixelColor(8, 0).name()), tiles)
+                            self.assertEqual((canvas.edge.name(), canvas.guide.name(),
+                                              canvas.muted.name()), (edge, guide, muted))
+
+                check = self.review_dialog(f"도움말 - {PRODUCT_NAME}", review)
+                QTest.mouseClick(help_button, Qt.MouseButton.LeftButton)
+                check()
+
     def test_followup_help_and_settings_dialogs(self):
         def help_review(dialog):
             tabs = dialog.findChild(QTabWidget)
