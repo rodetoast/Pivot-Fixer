@@ -2,7 +2,9 @@
 
 기존 Pivot Fixer와 동일한 프로그램입니다. 표시명은 **Sprite Pivot**, 운영 v0.3.3과 설치·업데이트 식별자 `pivot-fixer`는 그대로 유지합니다.
 
-2026-12-10: [v0.4.0 RC3 도움말 오류 수정 및 인계](RELEASE_CANDIDATE_v0.4.0_RC3.md). 빌드 `04fb65845f1249b785d28ad955144e432b36f26a`. 실제 Windows Qt의 도움말 버튼으로 라이트·다크 각 5개 탭과 예시 팔레트 검증을 통과했다. 인증 Draft 재다운로드 ZIP·EXE 해시 일치, RC1·RC2 보존. [Hub 이슈 #7](https://github.com/rodetoast/southpaw-development-hub/issues/7)은 패키징된 RC3 도움말의 독립 재검증 대기 중이다. 운영 v0.3.3 및 운영·시험 Latest·카탈로그는 변경하지 않았다.
+2026-12-10: [v0.4.0 RC3 독립 Windows 재검증 통과](ui-reviews/release-candidate-v0.4.0-rc3-independent/README.md). 실제 Draft ZIP·EXE 무결성과 정상 기동·종료, 라이트·다크 도움말 각 5개 탭과 예시 테마, PNG 저장본 두 테마, 작업 표시줄 아이콘을 확인했다. 기존 RC1·RC2 시험은 재사용했다. STL V2 최종 배포 검수에 인계한다. 운영은 v0.3.3이다.
+
+2026-12-10: [v0.4.0 RC3 도움말 오류 수정 및 인계](RELEASE_CANDIDATE_v0.4.0_RC3.md). 빌드 `04fb65845f1249b785d28ad955144e432b36f26a`. 실제 Windows Qt의 도움말 버튼으로 라이트·다크 각 5개 탭과 예시 팔레트 검증을 통과했다. 인증 Draft 재다운로드 ZIP·EXE 해시 일치, RC1·RC2 보존. [Hub 이슈 #7](https://github.com/rodetoast/southpaw-development-hub/issues/7)에 수정과 재검증 근거를 연결했다. 운영 v0.3.3 및 운영·시험 Latest·카탈로그는 변경하지 않았다.
 
 2026-12-10: [v0.4.0 RC2 미리보기 테마 수정 및 독립 PC 인계](RELEASE_CANDIDATE_v0.4.0_RC2.md). 빌드 `de8bb2569de90c5a2924c0a93d9ce932256ef010`. 라이트 미리보기 팔레트를 시작·테마 전환·도움말에 연동하고 다크와 처리 동작은 유지했다. RC1을 보존했으며 시험 운송 Draft에서 인증 재다운로드 ZIP·EXE 무결성을 확인했다. 기능 재시험과 캡처는 생략했고 독립 Windows 검증은 대기 중이다. 운영 v0.3.3 및 운영/시험 Latest·카탈로그는 변경하지 않았다.
 
